@@ -202,6 +202,20 @@ static void set_limits(void) {
 /* Runs argv in a new session with stdin_fd (closed here), captures both
  * streams with caps, and enforces budget_ms. On deadline or cap breach the
  * session is killed and every uid-20001 process is reaped. */
+/* no-egress announces its proof on stderr before exec. That line is for
+ * operators, not the learner, so it is removed from the captured stream. */
+static void drop_proof_line(struct buf *b) {
+  static const char tag[] = "no-egress: verified in-process";
+  size_t tlen = sizeof tag - 1;
+  if (b->len < tlen || memcmp(b->data, tag, tlen) != 0)
+    return;
+  char *nl = memchr(b->data, '\n', b->len);
+  size_t cut = nl ? (size_t)(nl - b->data) + 1 : b->len;
+  memmove(b->data, b->data + cut, b->len - cut);
+  b->len -= cut;
+  b->data[b->len] = '\0';
+}
+
 static void run_child(char *const argv[], char *const envp[], const char *cwd,
                       int stdin_fd, long budget_ms, struct outcome *o) {
   int op[2], ep[2];
@@ -303,6 +317,7 @@ static void run_child(char *const argv[], char *const envp[], const char *cwd,
     o->sig = WTERMSIG(status);
   if ((killed || o->timed_out) && o->sig == 0)
     o->sig = SIGKILL;
+  drop_proof_line(&o->err);
   o->exited = exited;
   o->ms = now_ms() - start;
 }
@@ -593,8 +608,11 @@ static void execute(const struct request *q, FILE *out) {
 
   int compile_phase = final == &c;
   int have_exit = final->exited && !final->timed_out && final->sig == 0;
+  /* iyi prints -f json diagnostics on stdout for build and on stderr for check.
+   */
+  const struct buf *dsrc = is_whole_array(&c.out) ? &c.out : &c.err;
   int diagnostics = compile_phase && !formatting && c.exited && c.code != 0 &&
-                    is_whole_array(&c.out);
+                    is_whole_array(dsrc);
   int formatted_present = formatting && have_exit;
 
   fputs("{\"phase\":", out);
@@ -622,7 +640,7 @@ static void execute(const struct request *q, FILE *out) {
           final->err.truncated ? "true" : "false");
   fputs(",\"diagnostics\":", out);
   if (diagnostics)
-    write_whole_array(out, &c.out);
+    write_whole_array(out, dsrc);
   else
     fputs("null", out);
   fputs(",\"formatted\":", out);
