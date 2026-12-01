@@ -1,9 +1,9 @@
 name: front
 
-# The runner commit the confined leg builds. Pinned to a commit, not the moving
-# feat/runner tip, so a green result names the image it tested.
+# The merged main commit containing the runner image tested by this leg.
+# Pinning the commit makes the CI result attributable to a specific revision.
 env:
-  RUNNER_REF: 1525558cc89fb875d8e1fe93b34b34f65bf0dda9
+  RUNNER_REF: d0274a626ece4b0ec78d9d3640e0b039fc5cf263
 
 on:
   push:
@@ -91,10 +91,8 @@ jobs:
         run: '! grep -q "CANARY-7f3a" front.log'
 
   runner-leg:
-    # The confined runner leg. It builds R1's runner image from origin/feat/runner
-    # and runs one program through the front. When R1's runner/Dockerfile is not
-    # on that branch, every later step is skipped with a visible notice: the leg is
-    # then unverified, and the PR body says so.
+    # Build the runner at RUNNER_REF and run one program through the front.
+    # If its Dockerfile is absent, report that the leg remains unverified.
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -106,14 +104,14 @@ jobs:
         with:
           ref: ${{ env.RUNNER_REF }}
           path: runner-src
-      - name: Is R1's runner image present on feat/runner
+      - name: Is the pinned runner image present
         id: probe
         run: |
           if test -f runner-src/runner/Dockerfile; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
             echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=runner image not available::feat/runner has no runner/Dockerfile yet; the confined runner leg is skipped and remains unverified"
+            echo "::notice title=runner image not available::the pinned commit has no runner/Dockerfile; the confined runner leg is skipped and remains unverified"
           fi
       - name: Build R1's runner image
         if: steps.probe.outputs.present == 'true'
