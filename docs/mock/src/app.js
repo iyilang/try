@@ -117,7 +117,8 @@
   function recordedResult(id) {
     return { programId: id, mode: "run", kind: "recorded", r: R[id], ran_at: null, cached: false };
   }
-  function fmtS(ms) { return ms >= 1000 ? (ms / 1000).toFixed(1) + " s" : (ms / 1000).toFixed(2) + " s"; }
+  // A run that takes a few milliseconds says so; "0.00 s" would read as nothing.
+  function fmtS(ms) { return ms >= 1000 ? (ms / 1000).toFixed(1) + " s" : ms >= 100 ? (ms / 1000).toFixed(2) + " s" : ms + " ms"; }
   function plural(n, w) { return `${n} ${w}${n === 1 ? "" : "s"}`; }
   function errorCount(r) {
     const real = (r.diagnostics || []).filter((x) => !/^instantiating /.test(x.message));
@@ -139,7 +140,7 @@
     if (S.inFlight && ed.running) return "Running";
     const res = ed.result;
     if (ed.problem) return ({ "daily-budget-exhausted": "Budget spent", busy: "Busy", "rate-limited": "Rate limited", "concurrent-run": "Already running", "runner-unavailable": "Runner unavailable", "runner-failed": "Runner failed" })[ed.problem.code] || ed.problem.title;
-    if (!res) return ed.origin === "shared" ? "Shared, not run" : "Edited";
+    if (!res) return ed.origin === "shared" ? "Shared, not run" : ed.origin === "recorded" ? "Not run yet" : "Edited";
     if (res.kind === "notrecorded") return "Edited";
     if (res.kind === "recorded") return "Recorded";
     if (res.mode === "run") {

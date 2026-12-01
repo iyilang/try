@@ -1,0 +1,47 @@
+{
+  "url": "http://127.0.0.1:57246/?1796169410151#/",
+  "measuredAt": "2026-12-01T23:56:51.025Z",
+  "viewport": {
+    "w": 1440,
+    "h": 900
+  },
+  "tells": [],
+  "fingerprint": {
+    "typography": {
+      "h1Family": "Alegreya Try",
+      "h1Class": "unknown",
+      "h2Family": "Alegreya Try",
+      "h2Class": "unknown",
+      "bodyFamily": "Alegreya Sans Try",
+      "bodyClass": "unknown"
+    },
+    "palette": {
+      "groundLightness": 0.88,
+      "groundWarmth": 0.01,
+      "ink": "rgb(20, 22, 20)",
+      "inkLightness": 0.08,
+      "accentHues": [],
+      "darkBandCount": 0
+    },
+    "shape": {
+      "medianRadius": 0,
+      "pillCount": 0,
+      "shadowUsage": 0.12
+    },
+    "skeleton": {
+      "sections": [
+        "hero",
+        "list-grid",
+        "list-grid",
+        "footer"
+      ],
+      "eyebrowRatio": 0,
+      "twoToneHeadline": false,
+      "heroAlignment": "left"
+    },
+    "imagery": {
+      "photoAreaShare": 0.032,
+      "photoCount": 1
+    }
+  }
+}
