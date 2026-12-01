@@ -141,8 +141,11 @@ else
 fi
 
 api_case confined "$confined_port" loop
-if jq -e '.phase == "compile" and .timed_out == true and .exit_code == null' /tmp/confined-api-loop.json >/dev/null 2>&1; then
-  ok "confined compile-time loop: stopped by the wall clock, no program"
+# The macro loop is bounded by memory (OOM at the compile's address-space limit,
+# in about 2 s) or by the clock, whichever comes first. Either way no program is
+# produced. The clock itself is proven by the mechanism flood case below.
+if jq -e '.phase == "compile" and .exit_code != 0 and (.exit_code != null) and ((.timed_out == true) or ((.stderr // "") | test("Out of memory")))' /tmp/confined-api-loop.json >/dev/null 2>&1; then
+  ok "confined compile-time loop: bounded, no program"
 else
   fail_check "confined compile-time loop was not bounded: $(head -c 600 /tmp/confined-api-loop.json)"
 fi
@@ -192,8 +195,8 @@ if refused_with /tmp/unsafe-api-backtick.json 'compile-time shell commands are f
 else
   fail_check "unsafe backtick was not refused by the compiler"
 fi
-if jq -e '.phase == "compile" and .timed_out == true' /tmp/unsafe-api-loop.json >/dev/null 2>&1; then
-  ok "unsafe compile-time loop: stopped by the wall clock too"
+if jq -e '.phase == "compile" and .exit_code != 0 and (.exit_code != null) and ((.timed_out == true) or ((.stderr // "") | test("Out of memory")))' /tmp/unsafe-api-loop.json >/dev/null 2>&1; then
+  ok "unsafe compile-time loop: bounded, no program"
 else
   fail_check "unsafe compile-time loop was not bounded: $(head -c 600 /tmp/unsafe-api-loop.json)"
 fi

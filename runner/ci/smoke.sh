@@ -15,7 +15,8 @@ docker run --rm --entrypoint sh "$image" -c \
    test "$(id -u submit)" = 20001 && test "$(stat -c %a /tmp)" = 755 &&
    test "$(stat -c %u /tmp)" = 0' \
   || { echo "FAIL: image facts do not hold" >&2; exit 1; }
-if grep -q -- '--mount=type=secret' "$here/runner/Dockerfile"; then
+[ -f "$here/Dockerfile" ] || { echo "FAIL: $here/Dockerfile missing" >&2; exit 1; }
+if grep -q -- '--mount=type=secret' "$here/Dockerfile"; then
   echo "FAIL: runner/Dockerfile declares a build secret mount" >&2
   exit 1
 fi
