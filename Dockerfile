@@ -8,7 +8,10 @@
 # the CI runner for whole runs, so the build stage starts from the official
 # buildpack-deps image, which already carries curl, git and CA certificates. The
 # runtime stage takes the CA bundle from that same image.
+# TZ is set because iyi's module installer calls Time.local, which rejects the
+# zone name "/UTC" that this base image resolves to (iyi 0.22.0 bug, reported separately).
 FROM buildpack-deps:noble AS build
+ENV TZ=Etc/UTC
 # bash, not sh: the installer wrapper needs pipefail, so a failed download fails the build.
 COPY tools/install-iyi.sh /tmp/install-iyi.sh
 RUN IYI_PREFIX=/opt/iyi bash /tmp/install-iyi.sh
