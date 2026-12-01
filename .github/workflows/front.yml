@@ -20,8 +20,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install iyi
         run: |
-          curl -fsSL https://raw.githubusercontent.com/iyilang/iyi/v${IYI_VERSION}/install.sh | IYI_PREFIX="$HOME/.iyi" sh
-          echo "$HOME/.iyi/bin" >> "$GITHUB_PATH"
+          bash tools/install-iyi.sh
+          true
       - name: "Warm the module cache (one fetch before the tests)"
         run: iyi build try.iyi -o /tmp/front-warm
       - name: "Unit tests (serial: one module fetch at a time)"
@@ -67,8 +67,8 @@ jobs:
           node-version: 22
       - name: Install iyi
         run: |
-          curl -fsSL https://raw.githubusercontent.com/iyilang/iyi/v${IYI_VERSION}/install.sh | IYI_PREFIX="$HOME/.iyi" sh
-          echo "$HOME/.iyi/bin" >> "$GITHUB_PATH"
+          bash tools/install-iyi.sh
+          true
       - name: "Build and start the front (no runner; only read surfaces and refusals are exercised)"
         run: |
           iyi build try.iyi -o front
@@ -113,8 +113,8 @@ jobs:
       - name: Install iyi for the front
         if: steps.probe.outputs.present == 'true'
         run: |
-          curl -fsSL https://raw.githubusercontent.com/iyilang/iyi/v${IYI_VERSION}/install.sh | IYI_PREFIX="$HOME/.iyi" sh
-          echo "$HOME/.iyi/bin" >> "$GITHUB_PATH"
+          bash tools/install-iyi.sh
+          true
       - name: One program through the front to the confined runner
         if: steps.probe.outputs.present == 'true'
         run: |

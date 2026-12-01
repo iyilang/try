@@ -14,7 +14,9 @@ RUN set -e; for i in 1 2 3 4 5; do \
     done; \
     command -v git >/dev/null; command -v curl >/dev/null; \
     rm -rf /var/lib/apt/lists/*
-RUN curl -fsSL https://raw.githubusercontent.com/iyilang/iyi/v0.22.0/install.sh | IYI_VERSION=0.22.0 IYI_PREFIX=/opt/iyi sh
+# bash, not sh: the installer wrapper needs pipefail, so a failed download fails the build.
+COPY tools/install-iyi.sh /tmp/install-iyi.sh
+RUN IYI_PREFIX=/opt/iyi bash /tmp/install-iyi.sh
 ENV PATH=/opt/iyi/bin:$PATH
 WORKDIR /src
 COPY . .
@@ -29,7 +31,6 @@ RUN set -e; for i in 1 2 3 4 5; do \
       if apt-get update && apt-get install -y --no-install-recommends ca-certificates; then break; fi; \
       echo "apt attempt $i failed; retrying"; sleep 20; \
     done; \
-    command -v update-ca-certificates >/dev/null || true; \
     rm -rf /var/lib/apt/lists/* && useradd --system --uid 10001 app
 COPY --from=build /opt/iyi/share/iyi/SPEC.md /opt/iyi/share/iyi/SPEC.md
 COPY --from=build /front /usr/local/bin/front
