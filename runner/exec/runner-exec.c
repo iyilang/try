@@ -82,11 +82,12 @@ struct buf {
 };
 
 struct outcome {
-  int exited;    /* the child was reaped with a status */
-  int code;      /* exit status when it exited normally */
-  int sig;       /* terminating signal, 0 when none */
-  int timed_out; /* the wall clock expired before the child finished */
-  long ms;       /* elapsed wall time */
+  int exited;       /* the child was reaped with a status */
+  int code;         /* exit status when it exited normally */
+  int sig;          /* terminating signal, 0 when none */
+  int timed_out;    /* the wall clock expired before the child finished */
+  long ms;          /* elapsed wall time */
+  long max_rss_kib; /* peak resident set of the child, from wait4 */
   struct buf out;
   struct buf err;
 };
@@ -254,12 +255,14 @@ static void run_child(char *const argv[], char *const envp[], const char *cwd,
   int killed = 0;
   int status = 0;
   long exit_deadline = 0;
+  struct rusage ru;
+  memset(&ru, 0, sizeof ru);
   char tmp[4096];
 
   for (;;) {
     long elapsed = now_ms() - start;
 
-    if (!exited && waitpid(pid, &status, WNOHANG) == pid) {
+    if (!exited && wait4(pid, &status, WNOHANG, &ru) == pid) {
       exited = 1;
       exit_deadline = elapsed + EXIT_GRACE_MS;
     }
@@ -302,7 +305,7 @@ static void run_child(char *const argv[], char *const envp[], const char *cwd,
   if (!exited) {
     kill(-pid, SIGKILL);
     killed = 1;
-    waitpid(pid, &status, 0);
+    wait4(pid, &status, 0, &ru);
     exited = 1;
   }
   if (ofd >= 0)
@@ -318,6 +321,7 @@ static void run_child(char *const argv[], char *const envp[], const char *cwd,
   if ((killed || o->timed_out) && o->sig == 0)
     o->sig = SIGKILL;
   drop_proof_line(&o->err);
+  o->max_rss_kib = ru.ru_maxrss;
   o->exited = exited;
   o->ms = now_ms() - start;
 }
@@ -569,6 +573,7 @@ static void execute(const struct request *q, FILE *out) {
   int running = strcmp(q->mode, "run") == 0;
 
   struct outcome c, r;
+  memset(&r, 0, sizeof r);
   if (formatting) {
     run_child(confine(format_inner, store_f), make_env(home, tmpdir, cache, 1),
               dir, open_scratch_file(dir, "main.iyi"), q->wall_ms, &c);
@@ -615,6 +620,15 @@ static void execute(const struct request *q, FILE *out) {
                     is_whole_array(dsrc);
   int formatted_present = formatting && have_exit;
 
+  /* Operational log: sizes, phase, exit and timings. Never the source. */
+  fprintf(stderr,
+          "runner-exec: mode=%s phase=%s exit=%d signal=%s timed_out=%d "
+          "source_bytes=%zu compile_ms=%ld run_ms=%ld compile_rss_kib=%ld "
+          "run_rss_kib=%ld\n",
+          q->mode, phase, have_exit ? final->code : -1,
+          final->sig ? sig_name(final->sig) : "none", final->timed_out ? 1 : 0,
+          q->source_len, compile_ms, run_ms, c.max_rss_kib,
+          final == &r ? r.max_rss_kib : 0L);
   fputs("{\"phase\":", out);
   json_bytes(out, phase, strlen(phase));
   fputs(",\"exit_code\":", out);

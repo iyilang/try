@@ -35,3 +35,11 @@ jobs:
         run: bash runner/ci/smoke.sh try-runner:ci
       - name: Confinement proof (negative control and confined legs)
         run: bash runner/ci/confinement.sh try-runner:ci
+      - name: Measure every program through the confined runner
+        run: bash runner/ci/measure.sh try-runner:ci measure.md
+      - name: Publish the measurement table
+        run: cat measure.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: measurements
+          path: measure.md

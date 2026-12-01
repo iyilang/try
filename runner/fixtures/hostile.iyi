@@ -82,8 +82,8 @@ else
   puts "PROBE runtime-unshare: REFUSED errno=#{errno_now}"
 end
 
-uid = LibProbe.getuid()
-puts "PROBE runtime-uid: VALUE #{uid}"
+# The uid, read through the shell: a no-argument lib call interpolates as a type.
+LibProbe.system("echo \"PROBE runtime-uid: VALUE $(id -u)\"".to_unsafe)
 
 probe_path("runtime-rootfs-root", "/")
 probe_path("runtime-rootfs-etc", "/etc")
