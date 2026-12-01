@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # Temporary: measures the iyi 0.22.0 Linux toolchain on ubuntu-latest so the
+  # runner Dockerfile and the measurement table in section 8.2 rest on
+  # numbers from this runner, not from the Mac. Replaced by the confinement job.
+  toolchain-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install GNU time
+        run: sudo apt-get install -y time
+      - name: Measure iyi 0.22.0 on Linux
+        run: bash ci/toolchain-probe.sh
