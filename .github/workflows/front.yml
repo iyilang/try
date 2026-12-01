@@ -95,6 +95,7 @@ jobs:
       IYI_VERSION: 0.22.0
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           ref: feat/runner
           path: runner-src
