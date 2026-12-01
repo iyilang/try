@@ -1,5 +1,10 @@
 name: front
 
+# The runner commit the confined leg builds. Pinned to a commit, not the moving
+# feat/runner tip, so a green result names the image it tested.
+env:
+  RUNNER_REF: 1525558cc89fb875d8e1fe93b34b34f65bf0dda9
+
 on:
   push:
     branches: [main, feat/front]
@@ -97,7 +102,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          ref: feat/runner
+          ref: ${{ env.RUNNER_REF }}
           path: runner-src
       - name: Is R1's runner image present on feat/runner
         id: probe
