@@ -85,7 +85,7 @@
 #define LIMIT_NOFILE 256
 #define SUPERVISOR_NOFILE 16384
 #define POLL_SLICE_MS 20
-#define WATCH_MS 100
+#define WATCH_MS 20
 #define EXIT_GRACE_MS 200
 #define REAP_PASSES 2000
 
@@ -145,6 +145,8 @@ static int unsafe_mode = 0;
 /* Set when a scratch tree could not be removed. The instance then exits after
  * it has answered, so the next visitor never runs next to a leftover. */
 static int wipe_failed = 0;
+static int reap_failed =
+    0; /* set when the submission census is not proven empty */
 
 static void fail(const char *what) {
   fprintf(stderr, "runner-exec: %s: %s\n", what, strerror(errno));
@@ -206,77 +208,228 @@ static void strip_prefix_all(struct buf *b, const char *prefix) {
   b->data[w] = '\0';
 }
 
-/* One pass over /proc. Counts the tasks whose real uid is SUBMIT_UID and sums
- * their resident memory in KiB. With kill_them set, each one is also sent
- * SIGKILL. Process 1 and this process are never counted. Returns -1 when /proc
- * cannot be read. */
-static long census(long *rss_kib, int kill_them) {
-  DIR *d = opendir("/proc");
-  if (!d)
-    return -1;
-  long tasks = 0, rss = 0;
-  long self = (long)getpid();
-  struct dirent *e;
-  while ((e = readdir(d)) != NULL) {
-    if (e->d_name[0] < '0' || e->d_name[0] > '9')
-      continue;
-    long pid = strtol(e->d_name, NULL, 10);
-    if (pid <= 1 || pid == self)
-      continue;
-    char path[64], line[256];
-    snprintf(path, sizeof path, "/proc/%ld/status", pid);
-    FILE *f = fopen(path, "r");
-    if (!f)
-      continue; /* it exited while we looked */
-    long uid = -1, kib = 0;
-    while (fgets(line, sizeof line, f)) {
-      if (strncmp(line, "Uid:", 4) == 0)
-        uid = strtol(line + 4, NULL, 10);
-      else if (strncmp(line, "VmRSS:", 6) == 0)
-        kib = strtol(line + 6, NULL, 10);
-    }
-    fclose(f);
-    if (uid != SUBMIT_UID)
-      continue;
-    tasks++;
-    rss += kib;
-    if (kill_them)
-      kill((pid_t)pid, SIGKILL);
-  }
-  closedir(d);
-  if (rss_kib)
-    *rss_kib = rss;
-  return tasks;
+/* The submission tasks found by one scan of /proc. A census is empty only when
+ * every entry was read or confirmed gone. broken is set by an entry that could
+ * not be read or signalled, and by a failure to iterate /proc: such a scan says
+ * nothing about the tasks it missed. */
+struct census {
+  long tasks;   /* threads and processes of SUBMIT_UID */
+  long rss_kib; /* VmRSS of those tasks */
+  int broken;
+};
+
+/* Shmem at boot. Its growth since then is the learner's memory-backed files:
+ * tmpfs, shm and memfd. /proc/meminfo is host-wide inside a container, so only
+ * the growth is counted. */
+static long shmem_base_kib = 0;
+
+#ifndef SYS_pidfd_open
+#define SYS_pidfd_open 434 /* Linux 5.3 */
+#endif
+#ifndef SYS_pidfd_send_signal
+#define SYS_pidfd_send_signal 424 /* Linux 5.1 */
+#endif
+
+static int pidfd_ok = 1; /* cleared when the kernel refuses pidfd_open */
+
+static void close_fd(int fd) {
+  if (fd >= 0)
+    close(fd);
 }
 
-/* Kills every uid-20001 task and waits until none is left, zombies included.
- * Root does this through /proc, so a submission cannot signal the supervisor by
- * uid, and the supervisor is the subreaper for orphans, so it reaps them. The
- * loop is bounded. A task that survives every pass means the instance cannot
- * be trusted with another visitor, so it exits. */
-static void reap_submissions(void) {
-  if (unsafe_mode)
+/* Reads one /proc entry and, with kill_them set, signals it when it belongs to
+ * SUBMIT_UID. The pidfd, where the kernel has one, is opened first. The
+ * /proc/<pid> directory is then pinned: an open directory keeps its pid number
+ * from being reused. The pidfd is checked after the pin, so a live pidfd shows
+ * that the pinned directory is the same process. The uid is read through the
+ * pin and the signal goes to the pidfd, so the check and the signal refer to
+ * one process. Without a pidfd (kernels before 5.3, or a filter that refuses
+ * it) the pin alone holds, and kill() targets the pinned process. */
+static void census_entry(const char *proc, long pid, int kill_them,
+                         struct census *c) {
+  int pfd = -1;
+  if (pidfd_ok && strcmp(proc, "/proc") == 0) {
+    pfd = (int)syscall(SYS_pidfd_open, (pid_t)pid, 0L);
+    if (pfd < 0) {
+      if (errno == ESRCH)
+        return; /* gone */
+      if (errno == ENOSYS || errno == EPERM)
+        pidfd_ok = 0; /* the pin alone from here on */
+      else {
+        c->broken = 1;
+        return;
+      }
+    }
+  }
+  char dir[128];
+  snprintf(dir, sizeof dir, "%s/%ld", proc, pid);
+  int pd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (pd < 0) {
+    if (errno != ENOENT)
+      c->broken = 1;
+    close_fd(pfd);
     return;
+  }
+  if (pfd >= 0 && syscall(SYS_pidfd_send_signal, pfd, 0, 0L, 0) != 0) {
+    if (errno != ESRCH)
+      c->broken = 1;
+    close_fd(pd);
+    close_fd(pfd);
+    return;
+  }
+  int sf = openat(pd, "status", O_RDONLY | O_CLOEXEC);
+  if (sf < 0) {
+    if (errno != ENOENT) /* census:status */
+      c->broken = 1;
+    close_fd(pd);
+    close_fd(pfd);
+    return;
+  }
+  FILE *f = fdopen(sf, "r");
+  if (!f) {
+    close(sf);
+    c->broken = 1;
+    close_fd(pd);
+    close_fd(pfd);
+    return;
+  }
+  char line[256];
+  long uid = -1, threads = -1, kib = 0;
+  int have_uid = 0, have_threads = 0;
+  while (fgets(line, sizeof line, f)) {
+    if (strncmp(line, "Uid:", 4) == 0) {
+      uid = strtol(line + 4, NULL, 10);
+      have_uid = 1;
+    } else if (strncmp(line, "Threads:", 8) == 0) {
+      threads = strtol(line + 8, NULL, 10);
+      have_threads = 1;
+    } else if (strncmp(line, "VmRSS:", 6) == 0) {
+      kib = strtol(line + 6, NULL, 10);
+    }
+  }
+  int bad = ferror(f) || !have_uid || !have_threads;
+  fclose(f);
+  if (bad) {
+    c->broken = 1;
+  } else if (uid == SUBMIT_UID) {
+    c->tasks += threads; /* census:threads */
+    c->rss_kib += kib;
+    if (kill_them) {
+      int rc = pfd >= 0
+                   ? (int)syscall(SYS_pidfd_send_signal, pfd, SIGKILL, 0L, 0)
+                   : kill((pid_t)pid, SIGKILL);
+      if (rc != 0 && errno != ESRCH)
+        c->broken = 1;
+    }
+  }
+  close_fd(pd);
+  close_fd(pfd);
+}
+
+/* One scan of /proc. An entry that vanishes during the scan is gone, not an
+ * error. Any other failure, including an iteration error, marks the scan
+ * broken. Process 1 and this process are never counted. */
+static struct census scan_census(const char *proc, int kill_them) {
+  struct census c;
+  memset(&c, 0, sizeof c);
+  DIR *d = opendir(proc);
+  if (!d) {
+    c.broken = 1;
+    return c;
+  }
+  long self = (long)getpid();
+  for (;;) {
+    errno = 0;
+    struct dirent *e = readdir(d);
+    if (!e) {
+      if (errno != 0)
+        c.broken = 1;
+      break;
+    }
+    if (e->d_name[0] < '1' || e->d_name[0] > '9')
+      continue;
+    char *end = NULL;
+    long pid = strtol(e->d_name, &end, 10);
+    if (*end != '\0' || pid <= 1 || pid == self)
+      continue;
+    census_entry(proc, pid, kill_them, &c);
+  }
+  closedir(d);
+  return c;
+}
+
+/* Shmem in KiB from /proc/meminfo. *ok is 0 when the figure cannot be read. */
+static long read_shmem_kib(int *ok) {
+  *ok = 0;
+  FILE *f = fopen("/proc/meminfo", "r");
+  if (!f)
+    return 0;
+  char line[256];
+  long kib = -1;
+  while (fgets(line, sizeof line, f)) {
+    if (strncmp(line, "Shmem:", 6) == 0)
+      kib = strtol(line + 6, NULL, 10);
+  }
+  int bad = ferror(f);
+  fclose(f);
+  if (bad || kib < 0)
+    return 0;
+  *ok = 1;
+  return kib;
+}
+
+/* The task and memory verdict for one census. file_kib is the growth of
+ * memory-backed files in KiB. An unreadable census is a breach. */
+static int memory_verdict(const struct census *c, long long file_kib) {
+  if (c->broken)
+    return OVER_UNREADABLE;
+  if (c->tasks > BUDGET_TASKS)
+    return OVER_TASKS;
+  if ((long long)c->rss_kib + file_kib > BUDGET_RSS_KIB) /* census:memory */
+    return OVER_MEMORY;
+  return OVER_NONE;
+}
+
+static int budget_verdict(const struct census *c);
+
+/* Kills every submission task and waits until one full scan finds none. The
+ * census is empty only when every entry was read. Anything it could not read,
+ * and any task that survives REAP_PASSES, sets reap_failed: the request is
+ * answered, then serve() exits so the instance is replaced. The watchdog's
+ * verdict is taken on every pass, so a task that outlives its child is still
+ * budgeted, and the first breach is recorded on the outcome. */
+static int reap_submissions(struct outcome *o) {
+  if (unsafe_mode)
+    return 0;
   long most = 0;
   for (int pass = 0; pass < REAP_PASSES; pass++) {
-    long n = census(NULL, 1);
-    if (n < 0)
-      fail("read /proc");
-    if (n > most)
-      most = n;
+    struct census c = scan_census("/proc", 1);
+    if (c.broken) {
+      reap_failed = 1;
+      fprintf(stderr, "runner-exec: submission census could not be read\n");
+      return -1;
+    }
+    if (c.tasks > most)
+      most = c.tasks;
+    if (o && o->overrun == OVER_NONE) {
+      int why = budget_verdict(&c);
+      if (why != OVER_NONE)
+        o->overrun = why;
+    }
     while (waitpid(-1, NULL, WNOHANG) > 0)
       ;
-    if (n == 0) {
+    if (c.tasks == 0) {
       if (most > 0)
         fprintf(stderr, "runner-exec: reaped up to %ld submission task(s)\n",
                 most);
-      return;
+      return 0;
     }
     struct timespec ts = {0, 2000000};
     nanosleep(&ts, NULL);
   }
+  reap_failed = 1;
   fprintf(stderr, "runner-exec: submission tasks survived the reaper\n");
-  exit(2);
+  return -1;
 }
 
 /* Returns 0 when every limit was applied. A failure is reported to the parent
@@ -345,25 +498,47 @@ static int scratch_usage(unsigned long long *bytes,
   return 0;
 }
 
-/* The instance budget. Called while a child runs. Any read failure counts as
- * an overrun, so an unmeasured child is never allowed to continue. */
-static int over_budget(void) {
-  long rss = 0;
-  long tasks = census(&rss, 0);
-  if (tasks < 0)
-    return OVER_UNREADABLE;
-  if (tasks > BUDGET_TASKS)
-    return OVER_TASKS;
-  if (rss > BUDGET_RSS_KIB)
-    return OVER_MEMORY;
+/* The instance budget for one sample. The scratch mount and /dev/shm are capped
+ * in bytes and entries. Every submission task counts against the task and
+ * resident budgets, and memory-backed files count as the growth of Shmem since
+ * boot. A sample that cannot be read is a breach: an unmeasured child is never
+ * allowed to continue. */
+static int budget_verdict(const struct census *c) {
   unsigned long long bytes = 0, inodes = 0;
   if (scratch_usage(&bytes, &inodes) != 0)
     return OVER_UNREADABLE;
-  if (bytes > BUDGET_SCRATCH_BYTES)
+  unsigned long long shm_bytes = 0;
+  struct statvfs sv;
+  if (statvfs("/dev/shm", &sv) == 0) {
+    unsigned long long frsize = sv.f_frsize ? sv.f_frsize : sv.f_bsize;
+    shm_bytes = sv.f_blocks > sv.f_bfree
+                    ? (unsigned long long)(sv.f_blocks - sv.f_bfree) * frsize
+                    : 0;
+  } else if (errno != ENOENT) {
+    return OVER_UNREADABLE;
+  }
+  int ok = 0;
+  long shmem = read_shmem_kib(&ok);
+  if (!ok)
+    return OVER_UNREADABLE;
+  long long grown = (long long)shmem - shmem_base_kib;
+  if (grown < 0)
+    grown = 0;
+  int v = memory_verdict(c, grown);
+  if (v != OVER_NONE)
+    return v;
+  if (bytes + shm_bytes > (unsigned long long)BUDGET_SCRATCH_BYTES)
     return OVER_SCRATCH_BYTES;
   if (inodes > BUDGET_SCRATCH_INODES)
     return OVER_SCRATCH_INODES;
   return OVER_NONE;
+}
+
+/* The watchdog's sample of the whole submission census. It is taken while a
+ * child runs, and after the child exits until the census is empty. */
+static int over_budget(void) {
+  struct census c = scan_census("/proc", 0);
+  return budget_verdict(&c);
 }
 
 /* Runs argv in a new session with stdin_fd, captures both streams with caps,
@@ -371,7 +546,9 @@ static int over_budget(void) {
  * instance budget is enforced while the child runs. Every uid-20001 task is
  * killed and reaped before this returns. The call always takes ownership of
  * stdin_fd and closes it. Returns 0 when the child started. Returns -1 with
- * errno set when it did not start, and then nothing learner-controlled ran. */
+ * errno set when it did not start, and then nothing learner-controlled ran.
+ * It also returns -1 when a submission task could not be reaped: reap_failed
+ * is then set, and serve() exits after it answers. */
 static int run_child(char *const argv[], char *const envp[], const char *cwd,
                      int stdin_fd, long budget_ms, int watch,
                      struct outcome *o) {
@@ -469,7 +646,7 @@ static int run_child(char *const argv[], char *const envp[], const char *cwd,
       o->timed_out = 1;
       break;
     }
-    if (!exited && watch && !unsafe_mode && elapsed >= next_watch) {
+    if (watch && !unsafe_mode && elapsed >= next_watch) { /* census:grace */
       next_watch = elapsed + WATCH_MS;
       int why = over_budget();
       if (why != OVER_NONE) {
@@ -516,7 +693,8 @@ static int run_child(char *const argv[], char *const envp[], const char *cwd,
     close(ofd);
   if (efd >= 0)
     close(efd);
-  reap_submissions();
+  if (reap_submissions(watch ? o : NULL) != 0)
+    return -1;
 
   if (WIFEXITED(status))
     o->code = WEXITSTATUS(status);
@@ -1325,18 +1503,25 @@ static int contains(const char *hay, const char *needle) {
   return strstr(hay, needle) != NULL;
 }
 
-/* Walks the whole filesystem as the submission uid and reports every directory
- * and file it can write, outside /proc, /sys and the scratch mount. The image
- * and the runtime decide what is writable, so the walk is the only check that
- * sees all of it. */
+/* Walks the filesystem the submission uid can reach, from the root given as the
+ * first argument ("/" at boot). It reports every directory and file the uid can
+ * write, outside /proc, /sys and the scratch mount, and prunes a directory the
+ * uid cannot search: nothing inside it is reachable. A traversal error (find's
+ * status) prints WALK-FAILED and no completion marker, so an incomplete walk
+ * never passes. */
 static const char walk_script[] =
+    "root=\"${1:-/}\"; "
     "id -u; "
     "if [ -w /scratch ]; then echo WRITABLE /scratch; fi; "
-    "find / \\( -path /proc -o -path /sys -o -path /scratch \\) -prune -o "
-    "\\( -type d -o -type f \\) -writable -print 2>/dev/null "
-    "| sed 's/^/WRITABLE /'; "
+    "out=$(find \"$root\" \\( -path /proc -o -path /sys -o -path /scratch \\) "
+    "-prune -o \\( -type d -writable -print \\) -o "
+    "\\( -type d ! -executable -prune \\) -o "
+    "\\( -type f -writable -print \\) 2>/dev/null); walkrc=$?; "
+    "if [ -n \"$out\" ]; then printf '%s\\n' \"$out\" | "
+    "sed 's/^/WRITABLE /'; fi; "
     "grep -E '^(CapEff|NoNewPrivs|Seccomp):' /proc/self/status; "
-    "echo SELFTEST-PROBE-DONE";
+    "if [ \"$walkrc\" -eq 0 ]; then echo SELFTEST-PROBE-DONE; "
+    "else echo \"WALK-FAILED find status $walkrc\"; fi";
 
 /* The boot gate (section 3.3). Any failed check makes the instance refuse. */
 static int selftest(void) {
@@ -1384,15 +1569,28 @@ static int selftest(void) {
                              (char *)"LANG=C.UTF-8", NULL};
   char *store[32];
   struct outcome o;
+  int shm_ok = 0;
+  shmem_base_kib = read_shmem_kib(&shm_ok);
+  if (!shm_ok) {
+    fprintf(stderr, "selftest: /proc/meminfo has no readable Shmem figure\n");
+    return 1;
+  }
   int started = run_child(confine(probe_inner, store), probe_env, dir,
                           private_input("", 0), 60000L, 0, &o) == 0;
   wipe_scratch(dir);
   int walk_ok = 0;
-  if (!started) {
+  if (reap_failed) {
+    fprintf(stderr, "selftest: submission census not proven empty\n");
+  } else if (!started) {
     fprintf(stderr, "selftest: the writable-set walk did not start\n");
   } else if (!o.exited || o.code != 0 || o.timed_out || o.overrun) {
     fprintf(stderr, "selftest: the writable-set walk did not finish\n%s\n",
             o.err.data ? o.err.data : "");
+  } else if (contains(o.out.data, "WALK-FAILED")) {
+    fprintf(stderr,
+            "selftest: the writable-set walk had a traversal error, so the "
+            "boot gate refuses:\n%s\n",
+            o.out.data);
   } else if (!contains(o.out.data, "20001\n") ||
              !contains(o.out.data, "SELFTEST-PROBE-DONE")) {
     fprintf(stderr, "selftest: the walk did not run as uid 20001:\n%s\n",
@@ -1845,6 +2043,11 @@ static void handle(int fd) {
                   "boot self-test has not passed");
     return;
   }
+  if (reap_failed || wipe_failed) {
+    respond_error(fd, 503, "Service Unavailable",
+                  "instance is not clean, replace it");
+    return;
+  }
   if (clen <= 0 || clen > (long)MAX_BODY) {
     respond_error(fd, 413, "Payload Too Large", "body size out of range");
     return;
@@ -1962,6 +2165,11 @@ static int serve(void) {
        */
       fprintf(stderr, "runner-exec: scratch could not be removed, exiting so "
                       "the instance is replaced\n");
+      return 3;
+    }
+    if (reap_failed) {
+      fprintf(stderr, "runner-exec: submission census not proven empty, "
+                      "exiting so the instance is replaced\n");
       return 3;
     }
   }

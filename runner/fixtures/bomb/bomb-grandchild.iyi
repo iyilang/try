@@ -1,0 +1,10 @@
+# A child that starts a detached grandchild and exits at once. The grandchild
+# keeps the pipes open, and within the exit grace it reserves 300 MiB of
+# scratch. The budget must still stop it: the answer names the scratch budget.
+@[Unsafe("confinement probe")]
+lib LibGrandchild
+  fun system(command : UInt8*) : Int32
+end
+
+LibGrandchild.system("setsid sh -c 'sleep 0.05; fallocate -l 300M ballast.bin; sleep 30' &".to_unsafe)
+puts "GRANDCHILD spawned"

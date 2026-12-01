@@ -80,4 +80,22 @@ unsafe=$(curl -s "http://127.0.0.1:$unsafe_port/health")
 echo "unsafe health: $unsafe"
 test "$(echo "$unsafe" | jq -r .confined)" = false
 
+# Traversal error: a directory the submission uid can search but not read makes
+# the boot walk incomplete. The boot gate must refuse to serve.
+pname=try-walk-probe
+docker create --name "$pname" "${run_opts[@]}" --entrypoint sh "$image" \
+  -c 'mkdir -p /unreadable && chmod 0111 /unreadable && exec /usr/local/bin/runner-exec' >/dev/null
+docker start "$pname" >/dev/null
+pcode=$(timeout 120 docker wait "$pname" 2>/dev/null || echo running)
+plog=$(docker logs "$pname" 2>&1 || true)
+docker rm -f "$pname" >/dev/null 2>&1 || true
+if [ "$pcode" != running ] && [ "$pcode" != 0 ] &&
+   printf '%s\n' "$plog" | awk '/traversal error/{found=1} END{exit !found}'; then
+  echo "traversal error refuses the boot (exit $pcode)"
+else
+  echo "FAIL: a traversal error did not refuse the boot (exit $pcode)" >&2
+  printf '%s\n' "$plog" | tail -n 5 >&2
+  exit 1
+fi
+
 echo "runner smoke passed"

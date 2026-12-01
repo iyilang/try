@@ -223,6 +223,13 @@ bomb bomb-timer 2000
 check_bomb bomb-timer '.phase == "run" and .timed_out == true and .run_ms < 3000'
 healthy "after timer bomb" "$confined_port"
 
+# The watchdog keeps the budget after the direct child exits: a detached
+# grandchild keeps the pipes open and reserves 300 MiB of scratch during the
+# exit grace. The answer must name the scratch budget.
+bomb bomb-grandchild 10000
+check_bomb bomb-grandchild '.phase == "run" and (.stderr | contains("budget exceeded (scratch bytes)"))'
+healthy "after grandchild bomb" "$confined_port"
+
 # The wipe: a 300-level chain whose absolute path is far past PATH_MAX. The next
 # request must find /scratch empty of the old run.
 post_run "$confined_port" "$here/fixtures/deep-tree.iyi" 10000 > /tmp/confined-deep.json

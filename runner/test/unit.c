@@ -218,6 +218,147 @@ static void test_wipe_fails_closed(void) {
   rmdir(top);
 }
 
+static void write_file(const char *path, const char *text, mode_t mode) {
+  int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  if (fd < 0)
+    return;
+  ssize_t w = write(fd, text, strlen(text));
+  (void)w;
+  close(fd);
+  chmod(path, mode);
+}
+
+/* Restores the permissions the checks removed, then deletes the tree. */
+static void remove_tree(const char *root) {
+  char cmd[600];
+  snprintf(cmd, sizeof cmd, "chmod -R u+rwx '%s' 2>/dev/null; rm -rf '%s'",
+           root, root);
+  int rc = system(cmd);
+  (void)rc;
+}
+
+/* The census must count every thread of the submission uid, skip other uids
+ * and gone entries, and treat an unreadable entry as not gone. The last check
+ * needs a user that cannot read the file, so it does not run as root. */
+static void test_census(void) {
+  char *root = strdup("/tmp/runner-unit-census-XXXXXX");
+  char *bad = strdup("/tmp/runner-unit-census-XXXXXX");
+  if (!root || !bad || !mkdtemp(root) || !mkdtemp(bad)) {
+    CHECK(0, "temporary directories for the census check");
+    return;
+  }
+  char p[700];
+  snprintf(p, sizeof p, "%s/101", root);
+  mkdir(p, 0755);
+  snprintf(p, sizeof p, "%s/101/status", root);
+  write_file(p,
+             "Uid:\t20001\t20001\t20001\t20001\nThreads:\t3\nVmRSS:\t1000 kB\n",
+             0644);
+  snprintf(p, sizeof p, "%s/102", root);
+  mkdir(p, 0755);
+  snprintf(p, sizeof p, "%s/102/status", root);
+  write_file(p, "Uid:\t0\t0\t0\t0\nThreads:\t1\nVmRSS:\t500 kB\n", 0644);
+  snprintf(p, sizeof p, "%s/104", root);
+  int sl = symlink("/nonexistent-runner-unit", p);
+  (void)sl;
+  snprintf(p, sizeof p, "%s/106", root);
+  mkdir(p, 0755);
+  snprintf(p, sizeof p, "%s/106/status", root);
+  write_file(p, "Uid:\t20001\t20001\t20001\t20001\nThreads:\t300\n", 0644);
+  struct census c = scan_census(root, 0);
+  CHECK(!c.broken && c.tasks == 303 && c.rss_kib == 1000,
+        "a scan counts every thread of the submission uid, skipping other uids "
+        "and gone entries");
+
+  snprintf(p, sizeof p, "%s/103", bad);
+  mkdir(p, 0755);
+  snprintf(p, sizeof p, "%s/103/status", bad);
+  write_file(p, "Uid:\t20001\t20001\t20001\t20001\nThreads:\t1\n", 0000);
+  struct census u = scan_census(bad, 0);
+  CHECK(
+      u.broken,
+      "an unreadable status is not a gone process, so the census is not empty");
+
+  struct census m = scan_census("/nonexistent-runner-unit-proc", 0);
+  CHECK(m.broken,
+        "a /proc that cannot be opened is a broken census, not an empty one");
+
+  remove_tree(root);
+  remove_tree(bad);
+  free(root);
+  free(bad);
+}
+
+static void test_budget(void) {
+  struct census c;
+  memset(&c, 0, sizeof c);
+  c.tasks = BUDGET_TASKS + 1;
+  CHECK(memory_verdict(&c, 0) == OVER_TASKS,
+        "more submission threads than the budget is a breach");
+  memset(&c, 0, sizeof c);
+  CHECK(memory_verdict(&c, BUDGET_RSS_KIB + 1) == OVER_MEMORY,
+        "memory-backed file growth counts against the memory budget");
+  memset(&c, 0, sizeof c);
+  c.broken = 1;
+  CHECK(memory_verdict(&c, 0) == OVER_UNREADABLE,
+        "an unreadable census is a breach");
+}
+
+/* A tree the walk can read: one file, one directory the uid cannot search
+ * (pruned, not an error), and with broken set one directory the uid can search
+ * but not read, which is a traversal error. */
+static char *make_walk_root(int broken) {
+  char *root = strdup("/tmp/runner-unit-walk-XXXXXX");
+  if (!root || !mkdtemp(root))
+    return NULL;
+  char p[700];
+  snprintf(p, sizeof p, "%s/tree", root);
+  mkdir(p, 0755);
+  snprintf(p, sizeof p, "%s/tree/file", root);
+  write_file(p, "x\n", 0444);
+  snprintf(p, sizeof p, "%s/sealed", root);
+  mkdir(p, 0000);
+  if (broken) {
+    snprintf(p, sizeof p, "%s/unread", root);
+    mkdir(p, 0100);
+  }
+  snprintf(p, sizeof p, "%s/tree", root);
+  chmod(p, 0555);
+  chmod(root, 0555);
+  return root;
+}
+
+static void test_walk(void) {
+  char *clean = make_walk_root(0);
+  char *broken = make_walk_root(1);
+  if (!clean || !broken) {
+    CHECK(0, "temporary trees for the walk check");
+    return;
+  }
+  char *envp[] = {(char *)"PATH=/usr/bin:/bin", NULL};
+  char *argv1[] = {(char *)"/bin/sh", (char *)"-c", (char *)walk_script,
+                   (char *)"walk",    clean,        NULL};
+  struct outcome o;
+  int rc = run_child(argv1, envp, clean, private_input("", 0), 60000L, 0, &o);
+  CHECK(rc == 0 && contains(o.out.data, "SELFTEST-PROBE-DONE") &&
+            !contains(o.out.data, "WRITABLE") &&
+            !contains(o.out.data, "WALK-FAILED"),
+        "a complete walk with nothing writable passes the boot gate");
+  outcome_free(&o);
+  char *argv2[] = {(char *)"/bin/sh", (char *)"-c", (char *)walk_script,
+                   (char *)"walk",    broken,       NULL};
+  rc = run_child(argv2, envp, broken, private_input("", 0), 60000L, 0, &o);
+  CHECK(rc == 0 && contains(o.out.data, "WALK-FAILED") &&
+            !contains(o.out.data, "SELFTEST-PROBE-DONE"),
+        "a traversal error blocks the boot gate: the walk prints no completion "
+        "marker");
+  outcome_free(&o);
+  remove_tree(clean);
+  remove_tree(broken);
+  free(clean);
+  free(broken);
+}
+
 int main(void) {
   test_parse();
   test_diagnostics();
@@ -225,6 +366,9 @@ int main(void) {
   test_run_stdin();
   test_deep_removal();
   test_wipe_fails_closed();
+  test_census();
+  test_budget();
+  test_walk();
   if (failures) {
     fprintf(stderr, "unit: %d check(s) failed\n", failures);
     return 1;
