@@ -1,0 +1,14 @@
+enum Light
+  Red
+  Amber
+  Green
+end
+
+def next_light(light : Light) : Light
+  case light
+  in Light::Red   then Light::Green
+  in Light::Green then Light::Amber
+  end
+end
+
+puts next_light(Light::Amber)

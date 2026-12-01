@@ -1,0 +1,22 @@
+# An error is a value in the return type, and `case` has to handle it.
+struct NotANumber
+  def initialize(@text : String)
+  end
+end
+
+impl Error for NotANumber
+  def message : String
+    "#{@text.inspect} is not a number"
+  end
+end
+
+def parse(text : String) : Int32 | NotANumber
+  text.to_i? || NotANumber.new(text)
+end
+
+["12", "x", "7"].each do |input|
+  case parse(input)
+  in Int32      then puts "#{input} doubled is #{it * 2}"
+  in NotANumber then puts it.message
+  end
+end

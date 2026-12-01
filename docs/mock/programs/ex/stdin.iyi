@@ -1,0 +1,7 @@
+# Reads the input box, one line at a time, until it runs out.
+count = 0
+while line = STDIN.gets
+  count += 1
+  puts "#{count}: #{line.upcase}"
+end
+puts "#{count} lines"

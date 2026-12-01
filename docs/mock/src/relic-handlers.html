@@ -1,0 +1,23 @@
+<script>
+// Relic shell: anchor clicks are default-prevented and forms never submit,
+// so links set the hash themselves and submit buttons raise the event.
+document.addEventListener("click", function (e) {
+  var a = e.target.closest('a[href^="#"]');
+  if (!a) return;
+  var h = a.getAttribute("href");
+  if (!h || h === "#") return;
+  e.preventDefault();
+  if (location.hash === h) dispatchEvent(new HashChangeEvent("hashchange"));
+  else location.hash = h;
+}, true);
+window.addEventListener("click", function (e) {
+  if (e.defaultPrevented) return;
+  var b = e.target.closest('button,input[type="submit"],input[type="image"]');
+  if (!b || b.disabled || !b.form) return;
+  if (b.tagName === "BUTTON" && (b.getAttribute("type") || "submit").toLowerCase() !== "submit") return;
+  e.preventDefault();
+  var f = b.form;
+  if (!f.noValidate && !b.formNoValidate && !f.reportValidity()) return;
+  f.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: b }));
+});
+</script>

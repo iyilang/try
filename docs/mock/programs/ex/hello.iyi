@@ -1,0 +1,5 @@
+# Your first line of iyi.
+# Press Run, then change the name.
+name = "dünya"
+puts "Merhaba, #{name}!"
+puts "#{name.size} letters in that name"

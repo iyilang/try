@@ -1,0 +1,4 @@
+names = ["Ada", "Grace", "Linus"]
+names.each do |name|
+  put "Merhaba, #{name}"
+end

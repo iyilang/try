@@ -1,0 +1,7 @@
+def both : Tuple(Int32, Int32) | Panicked
+  group do |g|
+    a = g.spawn { 6 * 7 }
+  end!
+end
+
+puts both

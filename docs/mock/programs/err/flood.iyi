@@ -1,0 +1,2 @@
+# Prints far more than the 65,536-byte output cap.
+(1..20000).each { |i| puts "line #{i} of twenty thousand" }

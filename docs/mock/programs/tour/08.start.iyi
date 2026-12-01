@@ -1,0 +1,2 @@
+inputs = ["12", "x", "7"]
+puts inputs.map { |text| text.to_i? }

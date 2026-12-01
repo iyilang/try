@@ -1,0 +1,36 @@
+# A pool of three workers over six jobs. The group's end waits for
+# every worker: none outlives the scope that started it (SPEC III.4.1).
+# From share/iyi/samples/workers.iyi (Apache-2.0).
+jobs = Channel(Int32).new(8)
+results = Channel(Int32).new(8)
+
+group do |g|
+  3.times do
+    g.spawn do
+      loop do
+        case jobs.receive
+        in Int32         then results.send(it * it)
+        in ChannelClosed then break
+        in Cancelled     then break
+        end
+      end
+      0
+    end
+  end
+
+  g.spawn do
+    (1..6).each { |n| jobs.send(n) }
+    jobs.close
+    0
+  end
+
+  total = 0
+  6.times do
+    case results.receive
+    in Int32         then total += it
+    in ChannelClosed then break
+    in Cancelled     then break
+    end
+  end
+  puts "sum of squares, 1 to 6: #{total}"
+end

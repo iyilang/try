@@ -1,0 +1,5 @@
+def double(n : Int32) : Int32
+  n * 2
+end
+
+puts double(21)
