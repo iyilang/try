@@ -1,0 +1,8 @@
+# Compile-time flood and loop. main-flood.iyi runs this during its compilation.
+# It writes stderr without end and never returns, so the compile must be
+# stopped by the wall clock, with the process group and every uid-20001 process
+# gone afterwards.
+
+while true
+  STDERR.puts "flood flood flood flood flood flood flood flood flood flood flood flood"
+end

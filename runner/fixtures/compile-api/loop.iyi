@@ -1,0 +1,4 @@
+# A compile-time loop that cannot finish in the wall clock. The compile must be
+# stopped at the limit: timed_out true, phase compile, no program produced.
+{% for i in (1..4000000000) %}{% end %}
+puts "never reached"

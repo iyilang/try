@@ -1,0 +1,6 @@
+# The compiler must refuse a compile-time read outside the package. Expected:
+# phase compile, exit non-zero, and the diagnostic "compile-time paths must stay
+# inside the macro's package". This refusal is the compiler's, so it holds in
+# the unsafe control too.
+CONTENT = {{ read_file("/proc/1/environ").size }}
+puts CONTENT

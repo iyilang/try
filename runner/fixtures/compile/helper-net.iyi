@@ -1,0 +1,20 @@
+# Compile-time network probe. main-net.iyi runs this program during its own
+# compilation with run("./helper-net.iyi"); the program's stdout is inserted
+# as source, so this helper prints one line of iyi that carries the verdict
+# into the compiled main program. It runs under the same filter and uid as the
+# compile (section 8.2, mechanism layer).
+
+@[Unsafe("confinement probe")]
+lib LibCompileNet
+  fun socket(domain : Int32, kind : Int32, protocol : Int32) : Int32
+  fun close(fd : Int32) : Int32
+  fun __errno_location : Int32*
+end
+
+fd = LibCompileNet.socket(2, 1, 0)
+if fd >= 0
+  LibCompileNet.close(fd)
+  puts "puts \"PROBE compile-net: LEAK socket created\""
+else
+  puts "puts \"PROBE compile-net: REFUSED errno=#{LibCompileNet.__errno_location.value}\""
+end
