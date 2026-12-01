@@ -29,6 +29,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: Unit checks (AddressSanitizer and UBSan)
+        run: bash runner/ci/unit.sh
       - name: Build runner image
         run: docker build -f runner/Dockerfile -t try-runner:ci .
       - name: Smoke the image
