@@ -683,6 +683,9 @@ static int selftest(void) {
   if (!o.exited || o.code != 0 || o.timed_out) {
     fprintf(stderr, "selftest: probe did not run (exit %d, timed_out %d)\n",
             o.code, o.timed_out);
+    fprintf(stderr,
+            "selftest: probe stdout:\n%s\nselftest: probe stderr:\n%s\n",
+            o.out.data, o.err.data);
     return 1;
   }
   if (!contains(o.out.data, "20001\n") ||
