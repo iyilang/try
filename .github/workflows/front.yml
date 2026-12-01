@@ -124,7 +124,7 @@ jobs:
       - name: One program through the front to the confined runner
         if: steps.probe.outputs.present == 'true'
         run: |
-          docker run -d --name runner -p 9292:9292 try-runner:ci
+          docker run -d --name runner --security-opt seccomp=unconfined --security-opt apparmor=unconfined --tmpfs "/scratch:rw,exec,nosuid,size=512m,nr_inodes=65536,mode=0755" -p 9292:9292 try-runner:ci
           for i in $(seq 60); do curl -sf http://127.0.0.1:9292/health && break; sleep 1; done
           iyi build try.iyi -o front
           PORT=18433 PUBLIC_BASE_URL=http://127.0.0.1:18433 RUNNER_AUTH=none RUNNER_URL=http://127.0.0.1:9292 SPEC_PATH=$HOME/.iyi/share/iyi/SPEC.md ./front > front-run.log 2>&1 &
