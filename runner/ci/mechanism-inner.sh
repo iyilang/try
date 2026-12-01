@@ -38,7 +38,7 @@ run_case() { # run_case <name> <main-file> <helper-file>
   chown -R 20001:20001 "$d"
   chmod 0700 "$d"
   if [ "$mode" = confined ]; then
-    prefix=(/usr/local/bin/no-egress --user 20001:20001)
+    prefix=(/usr/local/bin/extra-deny -- /usr/local/bin/no-egress --user 20001:20001)
   fi
 
   t0=$(date +%s%3N)

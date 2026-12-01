@@ -54,6 +54,7 @@
 #include <unistd.h>
 
 #define SCRATCH_ROOT "/scratch"
+#define EXTRA_DENY "/usr/local/bin/extra-deny"
 #define NO_EGRESS "/usr/local/bin/no-egress"
 #define IYI "/opt/iyi/bin/iyi"
 #define COMPILER_FILE "/opt/try/compiler.txt"
@@ -417,6 +418,8 @@ static char *const *confine(char *const inner[], char *store[32]) {
   if (unsafe_mode)
     return inner;
   int n = 0;
+  store[n++] = (char *)EXTRA_DENY;
+  store[n++] = (char *)"--";
   store[n++] = (char *)NO_EGRESS;
   store[n++] = (char *)"--user";
   store[n++] = (char *)"20001:20001";

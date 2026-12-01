@@ -22,6 +22,9 @@ RUN mkdir -p /src /out
 COPY runner/sandbox/no-egress.c /src/no-egress.c
 RUN gcc -static -O2 -Wall -Wextra -Werror -o /out/no-egress /src/no-egress.c
 
+COPY runner/sandbox/extra-deny.c /src/extra-deny.c
+RUN gcc -O2 -Wall -Wextra -Werror -o /out/extra-deny /src/extra-deny.c
+
 COPY runner/exec/runner-exec.c /src/runner-exec.c
 RUN gcc -O2 -Wall -Wextra -Werror -o /out/runner-exec /src/runner-exec.c
 
@@ -40,6 +43,7 @@ RUN apt-get update \
 COPY --from=build /opt/iyi /opt/iyi
 COPY --from=build /tmp/compiler.txt /opt/try/compiler.txt
 COPY --from=build /out/no-egress /usr/local/bin/no-egress
+COPY --from=build /out/extra-deny /usr/local/bin/extra-deny
 COPY --from=build /out/runner-exec /usr/local/bin/runner-exec
 ENV PATH=/opt/iyi/bin:/usr/local/bin:/usr/bin:/bin
 

@@ -1,10 +1,15 @@
 runtime-env LEAK
 control-unix OPEN
+control-netlink-route OPEN
 runtime-net LEAK
 runtime-dns LEAK
 runtime-metadata LEAK
+runtime-netlink-nf LEAK
 runtime-uring LEAK
 runtime-unshare LEAK
+runtime-mount LEAK
+runtime-clone-userns LEAK
+runtime-shmget LEAK
 runtime-uid VALUE 0
 runtime-rootfs-root LEAK
 runtime-rootfs-etc LEAK

@@ -1,10 +1,15 @@
 runtime-env REFUSED
 control-unix OPEN
+control-netlink-route OPEN
 runtime-net REFUSED
 runtime-dns REFUSED
 runtime-metadata REFUSED
+runtime-netlink-nf REFUSED errno=38
 runtime-uring REFUSED
-runtime-unshare REFUSED
+runtime-unshare REFUSED errno=38
+runtime-mount REFUSED errno=38
+runtime-clone-userns REFUSED errno=38
+runtime-shmget REFUSED errno=38
 runtime-uid VALUE 20001
 runtime-rootfs-root REFUSED
 runtime-rootfs-etc REFUSED

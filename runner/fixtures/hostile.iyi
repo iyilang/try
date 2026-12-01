@@ -15,6 +15,8 @@ lib LibProbe
   fun getuid : UInt32
   fun kill(pid : Int32, sig : Int32) : Int32
   fun unshare(flags : Int32) : Int32
+  fun mount(source : UInt8*, target : UInt8*, fstype : UInt8*, flags : UInt64, data : UInt8*) : Int32
+  fun shmget(key : Int32, size : UInt64, flags : Int32) : Int32
   fun access(path : UInt8*, mode : Int32) : Int32
   fun getenv(name : UInt8*) : UInt8*
   fun system(command : UInt8*) : Int32
@@ -76,10 +78,67 @@ else
   puts "PROBE runtime-uring: LEAK reachable errno=#{uring_errno}"
 end
 
+# unshare and mount: section 3.3's extra denials answer ENOSYS. A refusal with
+# any other errno (EPERM from a missing capability, EFAULT from a reachable
+# syscall) is reported as LEAK reachable, so a missing filter cannot pass.
 if LibProbe.unshare(CLONE_NEWNET) == 0
   puts "PROBE runtime-unshare: LEAK namespace created"
+elsif errno_now == 38
+  puts "PROBE runtime-unshare: REFUSED errno=38"
 else
-  puts "PROBE runtime-unshare: REFUSED errno=#{errno_now}"
+  puts "PROBE runtime-unshare: LEAK reachable errno=#{errno_now}"
+end
+
+if LibProbe.mount("".to_unsafe, "".to_unsafe, "".to_unsafe, 0_u64, "".to_unsafe) == 0
+  puts "PROBE runtime-mount: LEAK mounted"
+elsif errno_now == 38
+  puts "PROBE runtime-mount: REFUSED errno=38"
+else
+  puts "PROBE runtime-mount: LEAK reachable errno=#{errno_now}"
+end
+
+# Netlink control: NETLINK_ROUTE must still open. The filter denies only the
+# protocols that reach outside the box.
+fd = LibProbe.socket(16, 3, 0)
+if fd >= 0
+  LibProbe.close(fd)
+  puts "PROBE control-netlink-route: OPEN"
+else
+  puts "PROBE control-netlink-route: BLOCKED errno=#{errno_now}"
+end
+
+# NETLINK_NETFILTER (12) is the nf_tables surface. Refused with ENOSYS.
+fd = LibProbe.socket(16, 3, 12)
+if fd >= 0
+  LibProbe.close(fd)
+  puts "PROBE runtime-netlink-nf: LEAK socket created"
+elsif errno_now == 38
+  puts "PROBE runtime-netlink-nf: REFUSED errno=38"
+else
+  puts "PROBE runtime-netlink-nf: LEAK reachable errno=#{errno_now}"
+end
+
+# clone with CLONE_NEWUSER (268435456) and CLONE_FS (512). The kernel rejects
+# that combination with EINVAL and creates no child, so an unfiltered run cannot
+# duplicate this program. The filter answers ENOSYS first. x86_64 numbering.
+userns = LibProbe.syscall(56_i64, 268435968_i64, 0_i64)
+if userns >= 0
+  puts "PROBE runtime-clone-userns: LEAK child created"
+elsif errno_now == 38
+  puts "PROBE runtime-clone-userns: REFUSED errno=38"
+else
+  puts "PROBE runtime-clone-userns: LEAK reachable errno=#{errno_now}"
+end
+
+# System V shared memory: a segment outlives its run and is visible to later
+# visitors. IPC_CREAT (512) | 0600.
+shm = LibProbe.shmget(0, 4096_u64, 896)
+if shm >= 0
+  puts "PROBE runtime-shmget: LEAK segment created"
+elsif errno_now == 38
+  puts "PROBE runtime-shmget: REFUSED errno=38"
+else
+  puts "PROBE runtime-shmget: LEAK reachable errno=#{errno_now}"
 end
 
 # The uid, read through the shell: a no-argument lib call interpolates as a type.
