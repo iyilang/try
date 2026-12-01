@@ -1,11 +1,25 @@
 #!/usr/bin/env bash
-# Starts the runner image confined, and once with ALLOW_UNSAFE=true, and checks
-# what each mode answers. Usage: runner/ci/smoke.sh <image>
+# Image facts, then the runner started confined and once with ALLOW_UNSAFE=true,
+# and what each mode answers. Usage: runner/ci/smoke.sh <image>
 set -euo pipefail
 
 image=${1:?usage: smoke.sh <image>}
+here=$(cd "$(dirname "$0")/.." && pwd)
 port=9292
 unsafe_port=9293
+
+# Image facts (spec 8.2): the stdlib and daemon are gone, uid 20001 exists,
+# /tmp is root-owned 0755, and no build secret mount is declared.
+docker run --rm --entrypoint sh "$image" -c \
+  'test ! -e /opt/iyi/share/iyi/crystal && test ! -e /opt/iyi/bin/iyi-daemon &&
+   test "$(id -u submit)" = 20001 && test "$(stat -c %a /tmp)" = 755 &&
+   test "$(stat -c %u /tmp)" = 0' \
+  || { echo "FAIL: image facts do not hold" >&2; exit 1; }
+if grep -q -- '--mount=type=secret' "$here/runner/Dockerfile"; then
+  echo "FAIL: runner/Dockerfile declares a build secret mount" >&2
+  exit 1
+fi
+echo "image facts hold"
 
 wait_for() { # wait_for <url> <expected-code>
   local url=$1 want=$2 code=000
