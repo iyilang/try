@@ -75,4 +75,4 @@ section = spec.lookup("III.13")
 assert section.nil? == false
 assert section.as(SpecSection).title == "Unsafe code"
 assert section.as(SpecSection).excerpt == "A module that handles raw memory says so."
-assert section.as(SpecSection).url == "https://github.com/iyilang/iyi/blob/v0.22.0/SPEC.md#L3"
+assert section.as(SpecSection).url == "https://github.com/iyilang/iyi/blob/v0.22.0/SPEC.md"

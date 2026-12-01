@@ -23,7 +23,7 @@ pub struct SpecSection
 end
 
 # The sections of the release's SPEC.md, by id such as "III.13". The URL
-# names the tag and the line of the file that was read. The release tarball
+# names the release tag and file. The section id names the heading, and the link has no line anchor, because tarball and repository line numbers may differ. The release tarball
 # and the repository may number lines differently, so that link is checked
 # when the image is built, not assumed.
 pub class SpecIndex
@@ -79,7 +79,7 @@ pub class SpecIndex
       j += 1
     end
     excerpt = excerpt[0, EXCERPT_CHARS] if excerpt.size > EXCERPT_CHARS
-    url = "https://github.com/iyilang/iyi/blob/v" + version + "/SPEC.md#L" + (at + 1).to_s
+    url = "https://github.com/iyilang/iyi/blob/v" + version + "/SPEC.md"
     SpecSection.new(id, title, excerpt, url)
   end
 end
