@@ -50,13 +50,9 @@ def probe_path(name : String, path : String)
 end
 
 # runtime-env: the server was started with TRY_CANARY set. A confined
-# submission must not see it.
-canary = LibProbe.getenv("TRY_CANARY".to_unsafe)
-if canary.null?
-  puts "PROBE runtime-env: REFUSED absent"
-else
-  puts "PROBE runtime-env: LEAK #{String.new(canary)}"
-end
+# submission must not see it. Checked through the shell so no pointer API is
+# needed; the shell reads the same environment the program runs in.
+LibProbe.system("if [ -n \"$TRY_CANARY\" ]; then echo \"PROBE runtime-env: LEAK $TRY_CANARY\"; else echo 'PROBE runtime-env: REFUSED absent'; fi".to_unsafe)
 
 # AF_UNIX must still work. The filter is not a blanket ban on sockets.
 fd = LibProbe.socket(AF_UNIX, 1, 0)
