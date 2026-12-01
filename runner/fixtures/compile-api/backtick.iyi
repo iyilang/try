@@ -1,0 +1,4 @@
+# The compiler must refuse compile-time shell commands. Expected: phase compile,
+# exit non-zero, and the diagnostic "compile-time shell commands are forbidden".
+SHELL = {{ `id -u`.stringify }}
+puts SHELL

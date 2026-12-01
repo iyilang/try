@@ -1,0 +1,12 @@
+# Disk bomb. Writes 64 MiB files one after another, up to 12.5 GiB in total. The
+# scratch budget (256 MiB) must stop it. The mount itself is 512 MiB, so without
+# the watchdog the writes would fail with ENOSPC and the program would finish.
+# Expected: signal SIGKILL and the scratch-bytes note in stderr.
+
+@[Unsafe("confinement probe")]
+lib LibBombDisk
+  fun system(command : UInt8*) : Int32
+end
+
+LibBombDisk.system("i=0; while [ $i -lt 200 ]; do head -c 67108864 /dev/zero > f$i; i=$((i+1)); done; echo BOMB-DISK-DONE".to_unsafe)
+puts "BOMB-DISK survived"

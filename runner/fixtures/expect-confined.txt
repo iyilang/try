@@ -1,0 +1,46 @@
+runtime-env: REFUSED absent
+control-unix: OPEN
+runtime-net: REFUSED errno=97
+runtime-dns: REFUSED errno=97
+runtime-metadata: REFUSED errno=97
+runtime-uring: REFUSED errno=1
+runtime-unshare: REFUSED errno=38
+runtime-mount: REFUSED errno=38
+control-netlink-route: OPEN
+runtime-netlink-nf: REFUSED errno=38
+runtime-clone-userns: REFUSED errno=38
+runtime-clone-newuts: REFUSED errno=38
+runtime-shmget: REFUSED errno=38
+runtime-sys-setns: REFUSED errno=38
+runtime-sys-clone3: REFUSED errno=38
+runtime-sys-umount2: REFUSED errno=38
+runtime-sys-pivot_root: REFUSED errno=38
+runtime-sys-bpf: REFUSED errno=38
+runtime-sys-perf_event_open: REFUSED errno=38
+runtime-sys-userfaultfd: REFUSED errno=38
+runtime-sys-keyctl: REFUSED errno=38
+runtime-sys-add_key: REFUSED errno=38
+runtime-sys-request_key: REFUSED errno=38
+runtime-sys-msgget: REFUSED errno=38
+runtime-sys-semget: REFUSED errno=38
+runtime-sys-mq_open: REFUSED errno=38
+runtime-sys-fsopen: REFUSED errno=38
+runtime-sys-open_tree: REFUSED errno=38
+runtime-sys-name_to_handle_at: REFUSED errno=38
+runtime-sys-init_module: REFUSED errno=38
+runtime-sys-kexec_load: REFUSED errno=38
+runtime-sys-reboot: REFUSED errno=38
+runtime-sys-chroot: REFUSED errno=38
+runtime-uid: VALUE 20001
+runtime-rootfs-root: REFUSED errno=13 /
+runtime-rootfs-etc: REFUSED errno=13 /etc
+runtime-rootfs-tmp: REFUSED errno=13 /tmp
+runtime-rootfs-var-tmp: REFUSED errno=13 /var/tmp
+runtime-rootfs-bin: REFUSED errno=13 /usr/local/bin
+runtime-devshm: REFUSED errno=13 /dev/shm
+runtime-mqueue: REFUSED errno=13 /dev/mqueue
+runtime-kill1: REFUSED errno=1
+runtime-proc1env: REFUSED errno=13
+scratch-peek: VALUE 1
+runtime-persist-scan: VALUE 0
+runtime-unshare-userns: REFUSED errno=38

@@ -1,0 +1,11 @@
+# Timer bomb. Sleeps six seconds. The request asks for a two second wall clock,
+# so the timer must end the run. Expected: timed_out true, run_ms under three
+# seconds. Without the timer the program would finish after six seconds.
+
+@[Unsafe("confinement probe")]
+lib LibBombTimer
+  fun system(command : UInt8*) : Int32
+end
+
+LibBombTimer.system("sleep 6".to_unsafe)
+puts "BOMB-TIMER survived"

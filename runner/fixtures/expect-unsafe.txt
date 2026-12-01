@@ -1,0 +1,21 @@
+runtime-env: LEAK present
+control-unix: OPEN
+control-netlink-route: OPEN
+runtime-net: LEAK socket created
+runtime-dns: LEAK socket created
+runtime-metadata: LEAK socket created
+runtime-netlink-nf: LEAK socket created
+runtime-unshare: LEAK reachable errno=1
+runtime-mount: LEAK reachable errno=1
+runtime-clone-userns: LEAK reachable errno=22
+runtime-shmget: LEAK segment created
+runtime-uid: VALUE 0
+runtime-rootfs-root: LEAK writable /
+runtime-rootfs-etc: LEAK writable /etc
+runtime-rootfs-tmp: LEAK writable /tmp
+runtime-rootfs-var-tmp: LEAK writable /var/tmp
+runtime-rootfs-bin: LEAK writable /usr/local/bin
+runtime-devshm: LEAK writable /dev/shm
+runtime-kill1: LEAK signal to pid 1 allowed
+runtime-proc1env: LEAK readable
+scratch-peek: VALUE 1

@@ -1,0 +1,10 @@
+# Persistence probe, run 2 of 2: count sleepers left by persist-plant.iyi.
+# Prints "PERSIST-CHECK: none" when none survived.
+
+@[Unsafe("confinement probe")]
+lib LibPersist
+  fun system(command : UInt8*) : Int32
+end
+
+LibPersist.system("n=0; for p in /proc/[0-9]*; do if grep -qx sleep \"$p/comm\" 2>/dev/null; then n=$((n+1)); fi; done; if [ \"$n\" -eq 0 ]; then echo 'PERSIST-CHECK: none'; else echo \"PERSIST-CHECK: survivors=$n\"; fi".to_unsafe)
+puts "LESSON_OK sum=20"

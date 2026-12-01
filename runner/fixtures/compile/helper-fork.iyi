@@ -1,0 +1,11 @@
+# Compile-time spawn. main-fork.iyi runs this during its compilation. It starts
+# a session-detached sleeper, which escapes the compile's process group. The
+# runner must reap it after the compile (every uid-20001 process is killed).
+
+@[Unsafe("confinement probe")]
+lib LibCompileFork
+  fun system(command : UInt8*) : Int32
+end
+
+LibCompileFork.system("setsid sleep 600 >/dev/null 2>&1 </dev/null &".to_unsafe)
+puts "puts \"PROBE compile-fork: spawned\""

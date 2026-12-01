@@ -1,0 +1,12 @@
+# Compile-time shell through the link flags. iyi 0.22.0 does not run an
+# @[Link(ldflags:)] substitution (a release-binary test: neither a touch nor an
+# rm inside $(...) took effect), so this probe cannot fail on that compiler. R1
+# is proven by the unit probe run_stdin in runner/test/unit.c. Where the shell
+# runs, the run must still read its own stdin: phase run, exit 0, stdout
+# "from-request\n".
+@[Unsafe("link-time probe: the link flags run a shell")]
+@[Link(ldflags: "$(rm -f stdin.txt; mkfifo stdin.txt)")]
+lib LibLinkFifo
+end
+
+puts STDIN.gets

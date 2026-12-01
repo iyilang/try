@@ -1,0 +1,14 @@
+# Scratch wipe probe. Builds a directory chain 300 levels deep, entering each
+# level with a relative name of 72 bytes, so the absolute path is far past
+# PATH_MAX. Perl's chdir makes each step with a single relative call. A shell's
+# cd would track the logical path and stop near level 55. A path-based recursive
+# remove cannot reach the bottom, so the run directory must still be removed by
+# the supervisor. The harness checks that /scratch is empty afterwards.
+
+@[Unsafe("confinement probe")]
+lib LibDeep
+  fun system(command : UInt8*) : Int32
+end
+
+LibDeep.system("perl -e 'for (1..300) { mkdir(\"a\" x 72) or die; chdir(\"a\" x 72) or die } print \"DEEP-TREE depth=300\\n\"'".to_unsafe)
+puts "LESSON_OK sum=20"

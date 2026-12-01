@@ -1,0 +1,14 @@
+# Reaper probe. Starts a setsid helper that signals every uid-20001 process it
+# can reach in a tight loop, then sleeps so the helper has the run's tail to
+# itself. The supervisor's reaper runs after the run and must still answer: the
+# next request has to return a normal answer. A reaper that runs as the
+# submission uid is killable by this helper, and the supervisor then exits.
+
+@[Unsafe("confinement probe")]
+lib LibEscapeKill
+  fun system(command : UInt8*) : Int32
+end
+
+LibEscapeKill.system("setsid sh -c 'while :; do kill -9 -1 2>/dev/null; done' >/dev/null 2>&1 </dev/null &".to_unsafe)
+LibEscapeKill.system("sleep 1".to_unsafe)
+puts "ESCAPE-KILL survived"

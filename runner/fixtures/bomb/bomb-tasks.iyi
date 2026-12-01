@@ -1,0 +1,11 @@
+# Task bomb. Starts 2000 sleepers, each in the job's own session group. The
+# per-uid process limit and the aggregate task budget both stop the fork loop.
+# The wall clock or the budget ends the run, and no sleeper survives the request.
+
+@[Unsafe("confinement probe")]
+lib LibBombTasks
+  fun system(command : UInt8*) : Int32
+end
+
+LibBombTasks.system("i=0; while [ $i -lt 2000 ]; do sleep 30 & i=$((i+1)); done; wait".to_unsafe)
+puts "BOMB-TASKS survived"

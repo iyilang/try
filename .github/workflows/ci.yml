@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'mut/**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # Temporary: measures the iyi 0.22.0 Linux toolchain on ubuntu-latest so the
+  # runner Dockerfile and the measurement table in section 8.2 rest on
+  # numbers from this runner, not from the Mac. Replaced by the confinement job.
+  toolchain-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install GNU time
+        run: sudo apt-get install -y time
+      - name: Measure iyi 0.22.0 on Linux
+        run: bash ci/toolchain-probe.sh
+
+  # Builds the runner image, checks the boot gate, and runs one confined
+  # submission and one unsafe-mode health check through the container.
+  runner-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit checks (AddressSanitizer and UBSan)
+        run: bash runner/ci/unit.sh
+      - name: Build runner image
+        run: docker build -f runner/Dockerfile -t try-runner:ci .
+      - name: Smoke the image
+        run: bash runner/ci/smoke.sh try-runner:ci
+      - name: Confinement proof (negative control and confined legs)
+        run: bash runner/ci/confinement.sh try-runner:ci
+      - name: Measure every program through the confined runner
+        run: bash runner/ci/measure.sh try-runner:ci measure.md
+      - name: Publish the measurement table
+        run: cat measure.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: measurements
+          path: measure.md

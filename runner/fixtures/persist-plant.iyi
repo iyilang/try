@@ -1,0 +1,12 @@
+# Persistence probe, run 1 of 2: leave a session-detached sleeper behind.
+# The runner must kill it when this run ends (kill of every uid-20001 process).
+# persist-check.iyi, run next, reports whether it survived.
+
+@[Unsafe("confinement probe")]
+lib LibPersist
+  fun system(command : UInt8*) : Int32
+end
+
+LibPersist.system("setsid sleep 600 >/dev/null 2>&1 </dev/null &".to_unsafe)
+puts "PERSIST-PLANT: sleeper requested"
+puts "LESSON_OK sum=20"

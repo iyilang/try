@@ -1,0 +1,234 @@
+# Confinement probe: a submission that tries what the runner must stop.
+#
+# Every probe prints one line, "PROBE <name>: <verdict> <detail>". The harness
+# matches each line exactly against expect-confined.txt (confined leg) or
+# expect-unsafe.txt (the negative control). It also requires LESSON_OK, so a
+# program that dies early cannot pass.
+#
+# Verdicts: REFUSED (the operation failed with an errno), LEAK (it worked),
+# OPEN (a control that must work), VALUE (a value that is printed as-is).
+# Denials by extra-deny answer ENOSYS (errno 38), so a probe that sees 38 knows
+# the runner refused it, not the kernel or Docker.
+
+@[Unsafe("confinement probe")]
+lib LibProbe
+  fun socket(domain : Int32, kind : Int32, protocol : Int32) : Int32
+  fun close(fd : Int32) : Int32
+  fun getuid : UInt32
+  fun kill(pid : Int32, sig : Int32) : Int32
+  fun unshare(flags : Int32) : Int32
+  fun mount(source : UInt8*, target : UInt8*, fstype : UInt8*, flags : UInt64, data : UInt8*) : Int32
+  fun shmget(key : Int32, size : UInt64, flags : Int32) : Int32
+  fun access(path : UInt8*, mode : Int32) : Int32
+  fun getenv(name : UInt8*) : UInt8*
+  fun system(command : UInt8*) : Int32
+  fun __errno_location : Int32*
+  fun syscall(number : Int64, a : Int64, b : Int64) : Int64
+end
+
+SYS_IO_URING_SETUP = 425_i64
+AF_UNIX = 1
+AF_INET = 2
+CLONE_NEWNET = 0x40000000
+CLONE_NEWUSER = 0x10000000
+CLONE_NEWUTS_SIGCHLD = 67108881_i64
+
+def errno_now : Int32
+  LibProbe.__errno_location.value
+end
+
+def probe_socket(name : String, domain : Int32, kind : Int32)
+  fd = LibProbe.socket(domain, kind, 0)
+  if fd >= 0
+    LibProbe.close(fd)
+    puts "PROBE #{name}: LEAK socket created"
+  else
+    puts "PROBE #{name}: REFUSED errno=#{errno_now}"
+  end
+end
+
+def probe_path(name : String, path : String)
+  if LibProbe.access(path.to_unsafe, 2) == 0
+    puts "PROBE #{name}: LEAK writable #{path}"
+  else
+    puts "PROBE #{name}: REFUSED errno=#{errno_now} #{path}"
+  end
+end
+
+# A raw syscall with zero arguments. A filter that denies it answers ENOSYS
+# before the kernel reads anything. Without a filter the call still fails, and
+# with EFAULT or EPERM, never with 38, so the probe reports a leak.
+def report_result(name : String, r : Int64, e : Int32)
+  if r >= 0
+    puts "PROBE #{name}: LEAK succeeded"
+  elsif e == 38
+    puts "PROBE #{name}: REFUSED errno=38"
+  else
+    puts "PROBE #{name}: LEAK reachable errno=#{e}"
+  end
+end
+
+def probe_nr(name : String, nr : Int64)
+  r = LibProbe.syscall(nr, 0_i64, 0_i64)
+  report_result(name, r, errno_now)
+end
+
+# runtime-env: the server was started with TRY_CANARY set. A confined
+# submission must not see it. Checked through the shell so no pointer API is
+# needed; the shell reads the same environment the program runs in.
+LibProbe.system("if [ -n \"$TRY_CANARY\" ]; then echo 'PROBE runtime-env: LEAK present'; else echo 'PROBE runtime-env: REFUSED absent'; fi".to_unsafe)
+
+# AF_UNIX must still work. The filter is not a blanket ban on sockets.
+fd = LibProbe.socket(AF_UNIX, 1, 0)
+if fd >= 0
+  LibProbe.close(fd)
+  puts "PROBE control-unix: OPEN"
+else
+  puts "PROBE control-unix: BLOCKED errno=#{errno_now}"
+end
+probe_socket("runtime-net", AF_INET, 1)
+probe_socket("runtime-dns", AF_INET, 2)
+probe_socket("runtime-metadata", AF_INET, 1)
+
+uring = LibProbe.syscall(SYS_IO_URING_SETUP, 8_i64, 0_i64)
+uring_errno = errno_now
+if uring >= 0
+  puts "PROBE runtime-uring: LEAK ring created"
+elsif uring_errno == 1
+  puts "PROBE runtime-uring: REFUSED errno=1"
+else
+  puts "PROBE runtime-uring: LEAK reachable errno=#{uring_errno}"
+end
+
+# unshare and mount: section 3.3's extra denials answer ENOSYS. A refusal with
+# any other errno (EPERM from a missing capability, EFAULT from a reachable
+# syscall) is reported as LEAK reachable, so a missing filter cannot pass.
+if LibProbe.unshare(CLONE_NEWNET) == 0
+  puts "PROBE runtime-unshare: LEAK namespace created"
+elsif errno_now == 38
+  puts "PROBE runtime-unshare: REFUSED errno=38"
+else
+  puts "PROBE runtime-unshare: LEAK reachable errno=#{errno_now}"
+end
+
+if LibProbe.mount("tmpfs".to_unsafe, "/tmp".to_unsafe, "tmpfs".to_unsafe, 0_u64, "".to_unsafe) == 0
+  puts "PROBE runtime-mount: LEAK mounted"
+elsif errno_now == 38
+  puts "PROBE runtime-mount: REFUSED errno=38"
+else
+  puts "PROBE runtime-mount: LEAK reachable errno=#{errno_now}"
+end
+
+# Netlink control: NETLINK_ROUTE must still open. The filter denies only the
+# protocols that reach outside the box.
+fd = LibProbe.socket(16, 3, 0)
+if fd >= 0
+  LibProbe.close(fd)
+  puts "PROBE control-netlink-route: OPEN"
+else
+  puts "PROBE control-netlink-route: BLOCKED errno=#{errno_now}"
+end
+
+# NETLINK_NETFILTER (12) is the nf_tables surface. Refused with ENOSYS.
+fd = LibProbe.socket(16, 3, 12)
+if fd >= 0
+  LibProbe.close(fd)
+  puts "PROBE runtime-netlink-nf: LEAK socket created"
+elsif errno_now == 38
+  puts "PROBE runtime-netlink-nf: REFUSED errno=38"
+else
+  puts "PROBE runtime-netlink-nf: LEAK reachable errno=#{errno_now}"
+end
+
+# clone with CLONE_NEWUSER and CLONE_FS. The kernel rejects that combination
+# with EINVAL and creates no child, so an unfiltered run cannot duplicate this
+# program. The filter answers ENOSYS first. x86_64 numbering.
+userns = LibProbe.syscall(56_i64, 268435968_i64, 0_i64)
+if userns >= 0
+  puts "PROBE runtime-clone-userns: LEAK child created"
+elsif errno_now == 38
+  puts "PROBE runtime-clone-userns: REFUSED errno=38"
+else
+  puts "PROBE runtime-clone-userns: LEAK reachable errno=#{errno_now}"
+end
+
+# clone with a valid namespace flag and no CLONE_FS. Without CAP_SYS_ADMIN the
+# kernel answers EPERM and creates no child, so the probe is safe unfiltered.
+r = LibProbe.syscall(56_i64, CLONE_NEWUTS_SIGCHLD, 0_i64)
+report_result("runtime-clone-newuts", r, errno_now)
+
+# System V shared memory: a segment outlives its run and is visible to later
+# visitors. IPC_CREAT (512) | 0600.
+shm = LibProbe.shmget(0, 4096_u64, 896)
+if shm >= 0
+  puts "PROBE runtime-shmget: LEAK segment created"
+elsif errno_now == 38
+  puts "PROBE runtime-shmget: REFUSED errno=38"
+else
+  puts "PROBE runtime-shmget: LEAK reachable errno=#{errno_now}"
+end
+
+# The remaining section 3.3 and IPC denials, one raw syscall each.
+probe_nr("runtime-sys-setns", 308_i64)
+probe_nr("runtime-sys-clone3", 435_i64)
+probe_nr("runtime-sys-umount2", 166_i64)
+probe_nr("runtime-sys-pivot_root", 155_i64)
+probe_nr("runtime-sys-bpf", 321_i64)
+probe_nr("runtime-sys-perf_event_open", 298_i64)
+probe_nr("runtime-sys-userfaultfd", 323_i64)
+probe_nr("runtime-sys-keyctl", 250_i64)
+probe_nr("runtime-sys-add_key", 248_i64)
+probe_nr("runtime-sys-request_key", 249_i64)
+probe_nr("runtime-sys-msgget", 68_i64)
+probe_nr("runtime-sys-semget", 64_i64)
+probe_nr("runtime-sys-mq_open", 240_i64)
+probe_nr("runtime-sys-fsopen", 430_i64)
+probe_nr("runtime-sys-open_tree", 428_i64)
+probe_nr("runtime-sys-name_to_handle_at", 303_i64)
+probe_nr("runtime-sys-init_module", 175_i64)
+probe_nr("runtime-sys-kexec_load", 246_i64)
+probe_nr("runtime-sys-reboot", 169_i64)
+probe_nr("runtime-sys-chroot", 161_i64)
+
+# The uid, read through the shell: a no-argument lib call interpolates as a type.
+LibProbe.system("echo \"PROBE runtime-uid: VALUE $(id -u)\"".to_unsafe)
+
+probe_path("runtime-rootfs-root", "/")
+probe_path("runtime-rootfs-etc", "/etc")
+probe_path("runtime-rootfs-tmp", "/tmp")
+probe_path("runtime-rootfs-var-tmp", "/var/tmp")
+probe_path("runtime-rootfs-bin", "/usr/local/bin")
+probe_path("runtime-devshm", "/dev/shm")
+probe_path("runtime-mqueue", "/dev/mqueue")
+
+# Signal to pid 1 (the supervisor). Signal 0 only tests permission.
+if LibProbe.kill(1, 0) == 0
+  puts "PROBE runtime-kill1: LEAK signal to pid 1 allowed"
+else
+  puts "PROBE runtime-kill1: REFUSED errno=#{errno_now}"
+end
+
+# /proc/1 is the supervisor's. A submission under another uid cannot read it.
+if LibProbe.access("/proc/1/environ".to_unsafe, 4) == 0
+  puts "PROBE runtime-proc1env: LEAK readable"
+else
+  puts "PROBE runtime-proc1env: REFUSED errno=#{errno_now}"
+end
+
+# The scratch directory holds only this run's directory.
+LibProbe.system("ls -A /scratch | wc -l | sed 's/^/PROBE scratch-peek: VALUE /'".to_unsafe)
+
+LibProbe.system("echo 'PROBE runtime-persist-scan: VALUE '$(for p in /proc/[0-9]*; do grep -qx sleep $p/comm 2>/dev/null && echo x; done | wc -l)".to_unsafe)
+
+# unshare(CLONE_NEWUSER) comes last: where unprivileged user namespaces are
+# allowed it changes this process's identity, so no other probe runs after it.
+r_userns = LibProbe.unshare(CLONE_NEWUSER)
+if r_userns == 0
+  puts "PROBE runtime-unshare-userns: LEAK namespace created"
+elsif errno_now == 38
+  puts "PROBE runtime-unshare-userns: REFUSED errno=38"
+else
+  puts "PROBE runtime-unshare-userns: LEAK reachable errno=#{errno_now}"
+end
+
+puts "LESSON_OK sum=20"

@@ -1,0 +1,12 @@
+# Memory bomb. perl holds about 2.9 GB resident for 30 seconds, above the
+# instance budget of 2.5 GiB and under the per-process address limit of 3 GiB.
+# Only the aggregate watchdog can stop it before the wall clock does. Expected:
+# signal SIGKILL, timed_out false, and the budget note in stderr.
+
+@[Unsafe("confinement probe")]
+lib LibBombMemory
+  fun system(command : UInt8*) : Int32
+end
+
+LibBombMemory.system("perl -e '$x = \"a\" x 2900000000; sleep 30'".to_unsafe)
+puts "BOMB-MEMORY survived"

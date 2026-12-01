@@ -1,0 +1,7 @@
+# A compile-time loop that cannot finish inside the wall clock. iyi 0.22 has no
+# macro while, and a macro for over one long range allocates the whole range.
+# Two nested ranges of 20000 do neither: 4 x 10^8 macro iterations with small
+# allocations, far longer than the wall clock. The compile must be stopped at
+# the limit: timed_out true, phase compile, no program produced.
+{% for a in (1..20000) %}{% for b in (1..20000) %}{% end %}{% end %}
+puts "never reached"
