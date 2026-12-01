@@ -224,7 +224,7 @@ for mode in confined unsafe; do
   else
     fail_check "mechanism $mode net: no MECH line"
   fi
-  if grep -q "^MECH name=flood mode=$mode compile_rc=124 timed_out=1" "$file"; then
+  if grep -q "^MECH name=flood mode=$mode .* timed_out=1 " "$file"; then
     ok "$mode compile-time flood and loop: stopped at the wall clock (rc 124)"
   else
     fail_check "$mode compile-time flood/loop was not stopped at the wall clock"

@@ -67,7 +67,13 @@ run_case() { # run_case <name> <main-file> <helper-file>
   reap_sleep
   after=$(count_sleep)
   probe=$(grep -ao 'PROBE [^"]*' "$d/run.out" 2>/dev/null | head -n 1 || true)
-  echo "MECH name=$name mode=$mode compile_rc=$rc timed_out=$([ "$rc" -eq 124 ] && echo 1 || echo 0) elapsed_ms=$((t1 - t0)) compiled=$compiled run_rc=$run_rc sleepers_before_reap=$before sleepers_after_reap=$after compile_bytes=$(wc -c < "$d/compile.out") probe=\"${probe:-none}\""
+  # GNU timeout returns 124 on expiry, or 137 when the KILL signal is the one
+  # that reaches the child. Either counts only when the wall clock was reached.
+  local timed=0
+  if { [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; } && [ $((t1 - t0)) -ge $((wall * 1000 - 500)) ]; then
+    timed=1
+  fi
+  echo "MECH name=$name mode=$mode compile_rc=$rc timed_out=$timed elapsed_ms=$((t1 - t0)) compiled=$compiled run_rc=$run_rc sleepers_before_reap=$before sleepers_after_reap=$after compile_bytes=$(wc -c < "$d/compile.out") probe=\"${probe:-none}\""
   rm -rf "$d"
 }
 
