@@ -145,10 +145,52 @@ static void test_deep_removal(void) {
   close(parent);
 }
 
+static void test_run_stdin(void) {
+  char base[] = "/tmp/runner-unit-stdin-XXXXXX";
+  char *dir = mkdtemp(base);
+  CHECK(dir != NULL, "a temporary directory for the run stdin check");
+  if (!dir)
+    return;
+  const char *data = "from-request\n";
+  struct request q;
+  memset(&q, 0, sizeof q);
+  q.stdin_bytes = (char *)data;
+  q.stdin_len = strlen(data);
+  char path[512];
+  snprintf(path, sizeof path, "%s/stdin.txt", dir);
+  int wf =
+      open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+  CHECK(wf >= 0 && write(wf, data, strlen(data)) == (ssize_t)strlen(data),
+        "the supervisor writes the request's stdin under the scratch name");
+  if (wf >= 0)
+    close(wf);
+  /* Learner code runs between that write and the run's open, and it can
+   * replace any name in the scratch directory. */
+  unlink(path);
+  int lf =
+      open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+  if (lf >= 0) {
+    ssize_t w = write(lf, "learner-bytes\n", 14);
+    (void)w;
+    close(lf);
+  }
+  int fd = run_stdin_fd(dir, &q);
+  char got[64] = {0};
+  ssize_t n = fd >= 0 ? read(fd, got, sizeof got - 1) : -1;
+  CHECK(n == (ssize_t)strlen(data) && strcmp(got, data) == 0,
+        "the run reads the request's stdin, not what learner code wrote to the "
+        "name");
+  if (fd >= 0)
+    close(fd);
+  unlink(path);
+  rmdir(dir);
+}
+
 int main(void) {
   test_parse();
   test_diagnostics();
   test_private_input();
+  test_run_stdin();
   test_deep_removal();
   if (failures) {
     fprintf(stderr, "unit: %d check(s) failed\n", failures);

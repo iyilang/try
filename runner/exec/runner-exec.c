@@ -673,6 +673,16 @@ error: {
 }
 }
 
+/* The run's stdin is the request's own bytes in a sealed memfd. Learner code
+ * runs after the request was written and before this call, and it may rewrite
+ * any name in dir, so the run never reads its stdin back through a name. dir
+ * stays in the signature so the unit probe can plant a learner-written
+ * stdin.txt and check that nothing reads it. */
+static int run_stdin_fd(const char *dir, const struct request *q) {
+  (void)dir;
+  return private_input(q->stdin_bytes, q->stdin_len);
+}
+
 /* Removes name under parent, recursing by descriptor. Each lookup is relative
  * to a directory that is already open, so the depth of the tree never makes a
  * path too long. No symlink is followed: unlinkat removes a link itself.
@@ -1183,7 +1193,7 @@ static int pipeline(const char *dir, const struct request *q, FILE *out,
       r.sig = SIGKILL;
       have_r = 1;
     } else {
-      int fd_r = private_input(q->stdin_bytes, q->stdin_len);
+      int fd_r = run_stdin_fd(dir, q);
       if (fd_r < 0 || run_child(confine(prog_inner, store_p),
                                 make_env(home, tmpdir, cache, 0), dir, fd_r,
                                 left, watch, &r) != 0)

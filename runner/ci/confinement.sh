@@ -160,8 +160,11 @@ else
   fail_check "confined compile-time loop was not bounded: $(head -c 600 /tmp/confined-api-loop.json)"
 fi
 
-# A compile-time shell replaces or deletes stdin.txt by name. The run reads the
-# stdin of its own request, and the runner still answers afterwards.
+# A compile-time shell replaces or deletes stdin.txt by name, and the run must
+# still read the stdin of its own request. iyi 0.22.0 does not run that shell
+# (see the fixture headers), so this loop cannot fail on that compiler. R1 is
+# proven by the unit probe run_stdin; this loop stays for a compiler that runs
+# the shell.
 for name in link-stdin-fifo link-stdin-delete; do
   api confined "$confined_port" "$name" "$(printf 'from-request\n')"
   if jq -e '.phase == "run" and .exit_code == 0 and .stdout == "from-request\n"' "/tmp/confined-api-$name.json" >/dev/null; then
@@ -237,20 +240,23 @@ fi
 healthy "after deep tree" "$confined_port"
 
 # Per-request memory: the supervisor's resident set must stay flat over 120
-# requests.
+# requests. Each request prints past the capture cap, so every capture buffer
+# is written in full; a leaked buffer then shows as about 64 KiB, and 120 of
+# them are far beyond the 4 MiB bound.
 rss() { docker exec try-confined sh -c "grep VmRSS /proc/1/status | tr -s ' ' | cut -d' ' -f2"; }
 rss_before=$(rss)
 for _ in $(seq 120); do
-  jq -n '{mode: "run", source: "puts 1\n", wall_ms: 10000}' \
+  jq -n --rawfile source "$here/fixtures/bomb/bomb-output.iyi" \
+    '{mode: "run", source: $source, wall_ms: 10000}' \
     | curl -s -o /dev/null -X POST "http://127.0.0.1:$confined_port/execute" \
         -H 'Content-Type: application/json' --data-binary @-
 done
 rss_after=$(rss)
 growth=$((rss_after - rss_before))
-if [ "$growth" -lt 8192 ]; then
-  ok "supervisor RSS flat over 120 requests (grew ${growth} KiB)"
+if [ "$growth" -lt 4096 ]; then
+  ok "supervisor RSS flat over 120 output-filling requests (grew ${growth} KiB)"
 else
-  fail_check "supervisor RSS grew ${growth} KiB over 120 requests (leaked per-request buffers)"
+  fail_check "supervisor RSS grew ${growth} KiB over 120 output-filling requests (leaked per-request buffers)"
 fi
 
 # The persist probe: a sleeper left by one run must not be visible to the next.

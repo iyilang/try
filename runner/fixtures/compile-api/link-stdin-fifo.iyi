@@ -1,8 +1,9 @@
-# Compile-time shell through the link flags. The link command runs a shell as
-# uid 20001 in the run directory and replaces stdin.txt with a FIFO. The run
-# must still read the stdin of its own request. Expected: phase run, exit 0,
-# stdout "from-request\n". A supervisor that reopens stdin.txt by name after
-# the compile blocks on the FIFO for ever.
+# Compile-time shell through the link flags. iyi 0.22.0 does not run an
+# @[Link(ldflags:)] substitution (a release-binary test: neither a touch nor an
+# rm inside $(...) took effect), so this probe cannot fail on that compiler. R1
+# is proven by the unit probe run_stdin in runner/test/unit.c. Where the shell
+# runs, the run must still read its own stdin: phase run, exit 0, stdout
+# "from-request\n".
 @[Unsafe("link-time probe: the link flags run a shell")]
 @[Link(ldflags: "$(rm -f stdin.txt; mkfifo stdin.txt)")]
 lib LibLinkFifo
