@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Measures the iyi 0.22.0 toolchain on the CI runner: install, hello, std/http,
-# and the same programs after share/iyi/crystal and bin/iyi-daemon are removed.
-# Prints one line per measurement so the PR can quote them.
+# Measures the iyi 0.22.0 toolchain on the CI runner: install, hello and std/http,
+# then the same programs after share/iyi/crystal and bin/iyi-daemon are removed.
+# Prints one MEASURE line per run (GNU time: elapsed seconds, max RSS in KiB).
 set -euo pipefail
 
 IYI_VERSION=0.22.0
@@ -10,9 +10,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 measure() {
-  # measure <label> <command...>: prints wall ms and max RSS in KiB (GNU time).
   local label=$1; shift
-  /usr/bin/time -f "MEASURE $label wall_ms=%e max_rss_kib=%M exit=%x" "$@"
+  /usr/bin/time -f "MEASURE $label wall_s=%e max_rss_kib=%M exit=%x" "$@"
 }
 
 curl -fsSL "https://raw.githubusercontent.com/iyilang/iyi/v${IYI_VERSION}/install.sh" \
@@ -32,13 +31,10 @@ for pass in with-stdlib without-stdlib; do
     rm -rf "$PREFIX/share/iyi/crystal" "$PREFIX/bin/iyi-daemon"
   fi
   for f in hello http; do
-    for cache in fresh warm; do
-      if [ "$cache" = fresh ]; then
-        export IYI_CACHE_DIR="$(mktemp -d)"
-      fi
-      measure "$pass $f $cache run" iyi run "$f.iyi"
-    done
+    export IYI_CACHE_DIR="$(mktemp -d)"
+    measure "$pass $f fresh-run" iyi run "$f.iyi"
+    measure "$pass $f warm-run" iyi run "$f.iyi"
   done
   measure "$pass hello build" iyi build hello.iyi -o hello-bin
-  measure "$pass hello build-run" ./hello-bin
+  measure "$pass hello built-binary" ./hello-bin
 done

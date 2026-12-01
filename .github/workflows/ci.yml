@@ -21,3 +21,15 @@ jobs:
         run: sudo apt-get install -y time
       - name: Measure iyi 0.22.0 on Linux
         run: bash ci/toolchain-probe.sh
+
+  # Builds the runner image, checks the boot gate, and runs one confined
+  # submission and one unsafe-mode health check through the container.
+  runner-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build runner image
+        run: docker build -f runner/Dockerfile -t try-runner:ci .
+      - name: Smoke the image
+        run: bash runner/ci/smoke.sh try-runner:ci
