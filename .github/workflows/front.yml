@@ -67,7 +67,7 @@ jobs:
         run: |
           curl -fsSL https://raw.githubusercontent.com/iyilang/iyi/v${IYI_VERSION}/install.sh | IYI_PREFIX="$HOME/.iyi" sh
           echo "$HOME/.iyi/bin" >> "$GITHUB_PATH"
-      - name: Build and start the front (no runner: only read surfaces and refusals are exercised)
+      - name: "Build and start the front (no runner; only read surfaces and refusals are exercised)"
         run: |
           iyi build try.iyi -o front
           PORT=18431 PUBLIC_BASE_URL=http://127.0.0.1:18431 RUNNER_AUTH=none RUNNER_URL=http://127.0.0.1:9 SPEC_PATH=$HOME/.iyi/share/iyi/SPEC.md ./front > front.log 2>&1 &
