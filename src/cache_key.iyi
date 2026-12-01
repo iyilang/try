@@ -1,0 +1,36 @@
+module src/cache_key
+
+import std/base32::{Base32}
+import std/digest::{SHA256}
+import std/json::{JSON}
+
+# The canonical id of a result (spec 3.7): the hash of a canonical JSON of
+# exactly the inputs that decide what runs. Keys are written in a fixed
+# order, so the same inputs always give the same id. Mode, stdin, version
+# and source each change the id; `expect` and `fresh` do not, because they
+# do not change what the program does. The id is lower case, to match the
+# pattern the OpenAPI document publishes.
+pub def result_id(version : String, mode : String, source : String, stdin : String) : String
+  canonical = JSON.build do |json|
+    json.object do
+      json.field("mode", mode)
+      json.field("source", source)
+      json.field("stdin", stdin)
+      json.field("version", version)
+    end
+  end
+  "r_" + Base32.encode(SHA256.hash_bytes(canonical), padding: false)[0, 26].downcase
+end
+
+# Whether `id` has the shape result_id makes: "r_" then 26 base32 characters.
+pub def run_id?(id : String) : Bool
+  return false unless id.size == 28 && id.starts_with?("r_")
+  ok = true
+  id[2, 26].each_char do |c|
+    code = c.ord
+    lower = code >= 97 && code <= 122
+    digit = code >= 50 && code <= 55
+    ok = false unless lower || digit
+  end
+  ok
+end

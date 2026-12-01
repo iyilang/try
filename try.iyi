@@ -1,0 +1,336 @@
+module try
+
+# The try front (contracts C-A, C-E, C-T, C-L). It serves the pages, their
+# Markdown twins, the discovery files and the run API, and calls the runner
+# only through C-R. Configuration is read once from the environment at start.
+
+import web/iyi_web/dsl::*
+import web/iyi_web/config::*
+import web/iyi_web/context::{Context}
+import src/config::{FrontConfig}
+import src/cache::{Cache, Recorded}
+import src/governor::{Governor}
+import src/runner::{HttpRunner}
+import src/explain::{SpecIndex}
+import src/service::{Service, Answer, LogSink, VERSION, COMPILER, OUTPUT_BYTES, WALL_MS}
+import src/request::{parse_request, RunRequest}
+import src/problem::{Problem}
+import src/render::{render}
+import src/content::{load_pages, render_path, llms_txt, llms_full, sitemap, robots, api_body, read_examples, examples_json, example_json, Pages, Rendered}
+import src/limits::{client_address, cidr_contains?}
+import src/gallery::{Gallery}
+import src/cache_key::{run_id?}
+import src/blocklist::{Blocklist}
+import std/time::{Time}
+import std/file::{File}
+import std/json::{JSON}
+
+# Production's log: one JSON line per request on standard output.
+pub class StdoutSink < LogSink
+  def write(line : String) : Nil
+    puts line
+  end
+end
+
+CONFIG = FrontConfig.from_env
+OPENAPI_TEXT = File.read(CONFIG.openapi_path)
+PAGES = load_pages(CONFIG.content_dir, api_body(OPENAPI_TEXT), COMPILER)
+GALLERY = Gallery.new(CONFIG.content_dir, COMPILER)
+SERVICE = Service.new(
+  Governor.new(CONFIG.runner_slots, CONFIG.queue_limit, 8000_i64, CONFIG.daily_runner_ms),
+  Cache.new,
+  HttpRunner.new(CONFIG.runner_url, CONFIG.runner_auth),
+  SpecIndex.new(CONFIG.spec_path, VERSION),
+  StdoutSink.new
+)
+
+# The body is read by the routes, so a malformed JSON body is answered as a
+# problem document, not by the framework's own message.
+config.reject_unreadable_body = false
+
+# Every API route the index and the OpenAPI document both name. A test checks
+# that the document and this list describe the same routes.
+def api_endpoints : Array(String)
+  [
+    "GET /api/v1", "GET /api/v1/versions", "GET /api/v1/limits",
+    "GET /api/v1/examples", "GET /api/v1/examples/{slug}",
+    "POST /api/v1/run", "POST /api/v1/check", "POST /api/v1/format", "POST /api/v1/explain",
+    "GET /api/v1/runs/{id}",
+  ]
+end
+
+def address_for(env : Context) : String
+  headers = env.request.headers
+  client_address(CONFIG.client_source, headers["Fastly-Client-IP"]?, headers["X-Forwarded-For"]?, CONFIG.forwarded_hops)
+end
+
+BLOCKLIST = Blocklist.new(CONFIG.blocklist)
+
+def blocked?(address : String) : Bool
+  BLOCKLIST.blocks?(address)
+end
+
+# Writes a problem as the response: its status, the RFC 9457 body, and the
+# Retry-After header when it has one.
+def send_problem(env : Context, problem : Problem) : String
+  env.response.status_code = problem.status
+  env.response.content_type = "application/problem+json; charset=utf-8"
+  env.response.headers["Cache-Control"] = "no-store"
+  seconds = problem.retry_after
+  env.response.headers["Retry-After"] = seconds.to_s if seconds
+  problem.document(CONFIG.base_url)
+end
+
+def send_json(env : Context, body : String, cache : String) : String
+  env.response.content_type = "application/json; charset=utf-8"
+  env.response.headers["Cache-Control"] = cache
+  body
+end
+
+# The RateLimit headers C-A requires on every API answer for the caller.
+def rate_headers(env : Context, address : String) : Nil
+  verdict = SERVICE.governor.peek_run(address, Time.utc.to_unix_ms)
+  env.response.headers["RateLimit-Limit"] = verdict.capacity.to_i.to_s
+  env.response.headers["RateLimit-Remaining"] = verdict.remaining.floor.to_i.to_s
+  env.response.headers["RateLimit-Reset"] = verdict.retry_after.to_s
+end
+
+def run_post(env : Context, mode : String, explain : Bool) : String
+  address = address_for(env)
+  return send_problem(env, Problem.new("blocked", "this address is on the blocklist")) if blocked?(address)
+  parsed = parse_request(env.request.content_type, env.request.body)
+  return send_problem(env, parsed.as(Problem)) if parsed.is_a?(Problem)
+  request = parsed.as(RunRequest)
+  outcome = explain ? SERVICE.explain(address, request) : SERVICE.perform(address, mode, request)
+  rate_headers(env, address)
+  return send_problem(env, outcome.as(Problem)) if outcome.is_a?(Problem)
+  answer = outcome.as(Answer)
+  env.response.headers["Cache-Control"] = "no-store"
+  env.response.content_type = "application/json; charset=utf-8"
+  render(SERVICE, answer, request.expect, request.source, explain)
+end
+
+# A page answer: negotiated Markdown carries Content-Location, HTML carries
+# the alternate link, and both vary on Accept.
+def page_out(env : Context, rendered : Rendered, raw_path : String) : String
+  env.response.status_code = rendered.status
+  env.response.content_type = rendered.content_type
+  env.response.headers["Vary"] = "Accept"
+  if rendered.status == 404
+    env.response.headers["Cache-Control"] = "no-store"
+  else
+    env.response.headers["Cache-Control"] = "public, max-age=300, s-maxage=600"
+  end
+  if rendered.markdown
+    if !raw_path.ends_with?(".md")
+      env.response.headers["Content-Location"] = (raw_path == "/" ? "/index.md" : raw_path + ".md")
+    end
+  else
+    env.response.headers["Link"] = "<" + (raw_path == "/" ? "/index.md" : raw_path + ".md") + ">; rel=\"alternate\"; type=\"text/markdown\""
+  end
+  rendered.body
+end
+
+before_all do |env|
+  env.response.headers["X-Content-Type-Options"] = "nosniff"
+  env.response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+  env.response.headers["X-Robots-Tag"] = "noindex, nofollow" if CONFIG.robots_noindex
+  env.response.headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+end
+
+get "/" do |env|
+  page_out(env, render_path(PAGES, CONFIG.base_url, "/", env.request.headers["Accept"]?), "/")
+end
+
+get "/api/v1" do |env|
+  lines = api_endpoints.map { |e| e }
+  body = JSON.build do |json|
+    json.object do
+      json.field("name", "iyi try API")
+      json.field("version", "1.0.0")
+      json.field("endpoints") do
+        json.array do
+          lines.each { |line| json.string(line) }
+        end
+      end
+      json.field("openapi", CONFIG.base_url + "/openapi.json")
+      json.field("limits", CONFIG.base_url + "/api/v1/limits")
+      json.field("versions", CONFIG.base_url + "/api/v1/versions")
+      json.field("examples", CONFIG.base_url + "/api/v1/examples")
+    end
+  end
+  send_json(env, body, "public, max-age=300")
+end
+
+get "/api/v1/versions" do |env|
+  body = JSON.build do |json|
+    json.object do
+      json.field("versions") do
+        json.array do
+          json.object do
+            json.field("version", VERSION)
+            json.field("default", true)
+            json.field("compiler", COMPILER)
+            json.field("target", "x86_64-linux-gnu")
+          end
+        end
+      end
+    end
+  end
+  send_json(env, body, "public, max-age=300")
+end
+
+get "/api/v1/limits" do |env|
+  address = address_for(env)
+  verdict = SERVICE.governor.peek_run(address, Time.utc.to_unix_ms)
+  used = SERVICE.governor.budget_used_ms(Time.utc.to_unix_ms)
+  body = JSON.build do |json|
+    json.object do
+      json.field("per_run") do
+        json.object do
+          json.field("wall_ms", WALL_MS)
+          json.field("output_bytes", OUTPUT_BYTES)
+          json.field("source_bytes", 65536)
+          json.field("stdin_bytes", 65536)
+        end
+      end
+      json.field("per_client") do
+        json.object do
+          json.field("runs_capacity", 10)
+          json.field("refill_seconds", 6)
+          json.field("in_flight", 1)
+          json.field("highlight_per_minute", 120)
+        end
+      end
+      json.field("global") do
+        json.object do
+          json.field("runner_slots", CONFIG.runner_slots)
+          json.field("queue_limit", CONFIG.queue_limit)
+          json.field("queue_wait_seconds", 8)
+          json.field("daily_runner_seconds", CONFIG.daily_runner_ms // 1000)
+          json.field("used_today_runner_seconds", used // 1000)
+        end
+      end
+      json.field("client") do
+        json.object do
+          json.field("ip", address)
+          json.field("source", CONFIG.client_source)
+          json.field("runs_remaining", verdict.remaining.floor.to_i)
+          json.field("retry_after_seconds", verdict.retry_after)
+        end
+      end
+    end
+  end
+  send_json(env, body, "no-store")
+end
+
+get "/api/v1/examples" do |env|
+  send_json(env, GALLERY.list, "public, max-age=300")
+end
+
+get "/api/v1/examples/:slug" do |env|
+  found = GALLERY.detail(env.params.url["slug"])
+  if found
+    send_json(env, found, "public, max-age=300")
+  else
+    send_problem(env, Problem.new("not-found", "there is no example with that slug"))
+  end
+end
+
+post "/api/v1/run" do |env|
+  run_post(env, "run", false)
+end
+
+post "/api/v1/check" do |env|
+  run_post(env, "check", false)
+end
+
+post "/api/v1/format" do |env|
+  run_post(env, "format", false)
+end
+
+post "/api/v1/explain" do |env|
+  run_post(env, "check", true)
+end
+
+get "/api/v1/runs/:id" do |env|
+  id = env.params.url["id"]
+  if !run_id?(id)
+    send_problem(env, Problem.new("not-found", "that is not a result id"))
+  else
+    recorded = SERVICE.cache.get(id, Time.utc.to_unix_ms)
+    if recorded
+      answer = Answer.new(recorded, id, true, 0_i64, recorded.mode)
+      send_json(env, render(SERVICE, answer, nil, "", false), "no-store")
+    else
+      send_problem(env, Problem.new("not-found", "no result has that id, or it is older than 24 hours"))
+    end
+  end
+end
+
+get "/health" do |env|
+  send_json(env, "{\"status\":\"ok\"}", "no-store")
+end
+
+get "/openapi.json" do |env|
+  send_json(env, OPENAPI_TEXT.gsub("__PUBLIC_BASE_URL__", CONFIG.base_url), "public, max-age=300")
+end
+
+get "/llms.txt" do |env|
+  env.response.content_type = "text/plain; charset=utf-8"
+  env.response.headers["Cache-Control"] = "public, max-age=300, s-maxage=600"
+  llms_txt(PAGES, CONFIG.base_url, CONFIG.guides_url)
+end
+
+get "/llms-full.txt" do |env|
+  env.response.content_type = "text/plain; charset=utf-8"
+  env.response.headers["Cache-Control"] = "public, max-age=300, s-maxage=600"
+  llms_full(PAGES, CONFIG.base_url)
+end
+
+get "/sitemap.xml" do |env|
+  env.response.content_type = "application/xml; charset=utf-8"
+  env.response.headers["Cache-Control"] = "public, max-age=300, s-maxage=600"
+  sitemap(PAGES, CONFIG.base_url)
+end
+
+get "/robots.txt" do |env|
+  env.response.content_type = "text/plain; charset=utf-8"
+  env.response.headers["Cache-Control"] = "public, max-age=300, s-maxage=600"
+  robots(CONFIG.base_url)
+end
+
+# The POST-only API paths: a GET to one of them is a method problem, not a
+# missing route.
+def post_only_path?(raw : String) : Bool
+  ["/api/v1/run", "/api/v1/check", "/api/v1/format", "/api/v1/explain"].includes?(raw)
+end
+
+get "/*path" do |env|
+  raw = "/" + env.params.url["path"]
+  if post_only_path?(raw)
+    send_problem(env, Problem.new("method-not-allowed", "this endpoint takes POST"))
+  elsif raw.starts_with?("/api/")
+    send_problem(env, Problem.new("not-found", "there is no API route at that address"))
+  else
+    page_out(env, render_path(PAGES, CONFIG.base_url, raw, env.request.headers["Accept"]?), raw)
+  end
+end
+
+error 404 do |env|
+  if env.request.path.starts_with?("/api/")
+    send_problem(env, Problem.new("not-found", "there is no API route at that address"))
+  else
+    page_out(env, render_path(PAGES, CONFIG.base_url, env.request.path, env.request.headers["Accept"]?), env.request.path)
+  end
+end
+
+error 405 do |env|
+  send_problem(env, Problem.new("method-not-allowed", "this address does not take that method"))
+end
+
+error 500 do |env, err|
+  send_problem(env, Problem.new("internal", "the front failed to answer this request"))
+end
+
+run

@@ -1,0 +1,159 @@
+module src/runner
+
+import std/http::{HTTP, Response, HTTPError}
+import std/socket::{SocketError}
+import std/json::{JSON, Any}
+import std/time::{Time}
+import web/iyi_web/store::{HashStore}
+import src/jsonx::{str_of, i32_of, i64_of, bool_of, text_of}
+
+# The front's side of contract C-R. The front talks to the runner only
+# through `Runner`; the production implementation is `HttpRunner`, and tests
+# use a scripted one.
+#
+# A runner call is never retried. A failure is answered once, as the problem
+# code named for what the front knows:
+#   runner-unavailable  nothing was sent (no token, or the runner is not ready)
+#   runner-failed       it answered 5xx, or the connection broke after the send
+#   runner-timeout      the deadline passed before its answer
+
+pub struct RunnerReply
+  getter phase : String
+  getter exit_code : Int32?
+  getter signal : String?
+  getter timed_out : Bool
+  getter stdout : String
+  getter stderr : String
+  getter stdout_truncated : Bool
+  getter stderr_truncated : Bool
+  getter diagnostics : String?
+  getter formatted : String?
+  getter compile_ms : Int64
+  getter run_ms : Int64
+  getter compiler : String
+
+  def initialize(@phase : String, @exit_code : Int32?, @signal : String?, @timed_out : Bool,
+                 @stdout : String, @stderr : String, @stdout_truncated : Bool, @stderr_truncated : Bool,
+                 @diagnostics : String?, @formatted : String?, @compile_ms : Int64, @run_ms : Int64,
+                 @compiler : String)
+  end
+end
+
+pub class RunnerFailure
+  getter code : String
+  getter detail : String
+
+  def initialize(@code : String, @detail : String)
+  end
+end
+
+pub abstract class Runner
+  abstract def execute(mode : String, source : String, stdin : String, wall_ms : Int32, timeout_ms : Int32) : RunnerReply | RunnerFailure
+end
+
+# A runner token is valid for about an hour; the front asks again well before.
+TOKEN_LIFETIME_MS = 2700000_i64
+
+pub struct Token
+  getter value : String
+  getter minted_ms : Int64
+
+  def initialize(@value : String, @minted_ms : Int64)
+  end
+end
+
+pub class HttpRunner < Runner
+  @url : String
+  @auth : String
+  @tokens : HashStore(String, Token)
+
+  # `auth` is "metadata" in Cloud Run, where the runner's IAM admits only an
+  # ID token whose audience is its own URL, and "none" for a local Docker run
+  # where no IAM sits in front of the runner.
+  def initialize(@url : String, @auth : String)
+    @tokens = HashStore(String, Token).new
+  end
+
+  def execute(mode : String, source : String, stdin : String, wall_ms : Int32, timeout_ms : Int32) : RunnerReply | RunnerFailure
+    headers = {"Content-Type" => "application/json"}
+    if @auth == "metadata"
+      token = identity_token
+      return token if token.is_a?(RunnerFailure)
+      headers["Authorization"] = "Bearer " + token.as(String)
+    end
+    body = JSON.build do |json|
+      json.object do
+        json.field("mode", mode)
+        json.field("source", source)
+        json.field("stdin", stdin)
+        json.field("wall_ms", wall_ms)
+      end
+    end
+    answer = HTTP.request("POST", @url + "/execute", headers, body, redirects: 0, timeout_ms: timeout_ms)
+    if answer.is_a?(Response)
+      return reply_from(answer.as(Response))
+    end
+    if answer.is_a?(SocketError) && answer.as(SocketError).timed_out?
+      return RunnerFailure.new("runner-timeout", "the sandbox did not answer before the deadline")
+    end
+    if answer.is_a?(SocketError)
+      failure = answer.as(SocketError)
+      # Refused or unresolved: the connection never existed, so nothing was sent.
+      if failure.refused? || failure.unresolved?
+        return RunnerFailure.new("runner-unavailable", "the sandbox could not be reached; nothing was sent")
+      end
+    end
+    RunnerFailure.new("runner-failed", "the sandbox connection failed after the program was sent")
+  end
+
+  # An ID token from the metadata server, audience = the runner URL.
+  def identity_token : String | RunnerFailure
+    now = Time.utc.to_unix_ms
+    cached = @tokens["runner"]?
+    if cached && now - cached.minted_ms < TOKEN_LIFETIME_MS
+      return cached.value
+    end
+    url = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience=" + @url
+    answer = HTTP.get(url, {"Metadata-Flavor" => "Google"})
+    if answer.is_a?(Response)
+      minted = answer.as(Response)
+      if minted.status == 200 && !minted.body.empty?
+        token_text = minted.body
+        @tokens.update { |tokens| tokens["runner"] = Token.new(token_text, now); nil }
+        return minted.body
+      end
+    end
+    RunnerFailure.new("runner-unavailable", "could not mint a runner token; nothing was sent")
+  end
+
+  def reply_from(answer : Response) : RunnerReply | RunnerFailure
+    if answer.status == 200
+      parsed = JSON.parse?(answer.body)
+      return RunnerFailure.new("runner-failed", "the sandbox sent a reply that is not JSON") if parsed.nil?
+      return reply_fields(parsed.as_h?)
+    end
+    return RunnerFailure.new("runner-unavailable", "the sandbox is not ready") if answer.status == 503
+    RunnerFailure.new("runner-failed", "the sandbox answered " + answer.status.to_s)
+  end
+
+  def reply_fields(fields : Hash(String, Any)?) : RunnerReply | RunnerFailure
+    return RunnerFailure.new("runner-failed", "the sandbox reply is not an object") if fields.nil?
+    phase = str_of(fields, "phase")
+    return RunnerFailure.new("runner-failed", "the sandbox reply has no phase") if phase.nil?
+    RunnerReply.new(
+      phase,
+      i32_of(fields, "exit_code"),
+      str_of(fields, "signal"),
+      bool_of(fields, "timed_out") || false,
+      str_of(fields, "stdout") || "",
+      str_of(fields, "stderr") || "",
+      bool_of(fields, "stdout_truncated") || false,
+      bool_of(fields, "stderr_truncated") || false,
+      text_of(fields, "diagnostics"),
+      str_of(fields, "formatted"),
+      i64_of(fields, "compile_ms") || 0_i64,
+      i64_of(fields, "run_ms") || 0_i64,
+      str_of(fields, "compiler") || ""
+    )
+  end
+end

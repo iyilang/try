@@ -1,0 +1,78 @@
+module src/content_test
+
+import std/file::{File}
+import src/content::{load_pages, render_path, wants_markdown?, api_body, llms_txt, llms_full, sitemap, markdown_path, Pages}
+import src/problem::{problem_codes}
+import src/explain::{apply_edit, SpecIndex}
+import src/service::{COMPILER}
+import src/explain::{apply_edit, SpecIndex, SpecSection}
+BASE = "https://iyi-try.web.app"
+OPENAPI = File.read("openapi/openapi.json")
+PAGES = load_pages("content", api_body(OPENAPI), COMPILER)
+
+# Negotiation (C-T 2): Markdown needs a q above zero and at least HTML's; */* is HTML.
+assert wants_markdown?("text/markdown")
+assert wants_markdown?("text/x-markdown")
+assert !wants_markdown?("text/html")
+assert !wants_markdown?("*/*")
+assert !wants_markdown?(nil)
+assert !wants_markdown?("text/markdown;q=0")
+assert !wants_markdown?("text/html, text/markdown;q=0.5")
+assert wants_markdown?("text/markdown, text/html;q=0.5")
+assert wants_markdown?("text/markdown;q=0.9, text/html;q=0.9")
+
+# The negotiated Markdown is byte-identical to the .md URL (C-T 2).
+negotiated = render_path(PAGES, BASE, "/about", "text/markdown")
+direct = render_path(PAGES, BASE, "/about.md", nil)
+assert negotiated.markdown
+assert negotiated.body == direct.body
+assert negotiated.content_type == "text/markdown; charset=utf-8"
+html = render_path(PAGES, BASE, "/about", "text/html")
+assert !html.markdown
+assert html.body.includes?("<link rel=\"alternate\" type=\"text/markdown\" href=\"/about.md\">")
+assert render_path(PAGES, BASE, "/", "text/markdown").body == render_path(PAGES, BASE, "/index.md", nil).body
+assert markdown_path("/") == "/index.md"
+
+# The twin names its canonical URL (C-T 4), and an unknown path is a 404 that
+# still has a twin at its own address.
+assert direct.body.includes?("Source: " + BASE + "/about")
+missing = render_path(PAGES, BASE, "/no/such/page", nil)
+assert missing.status == 404
+assert render_path(PAGES, BASE, "/no/such/page", "text/markdown").body.includes?("Source: " + BASE + "/no/such/page")
+assert render_path(PAGES, BASE, "/no/such/page.md", nil).status == 404
+
+# Every problem code has a page, and each page has a twin (C-E: each type URL resolves).
+problem_codes.each do |code|
+  page = render_path(PAGES, BASE, "/problems/" + code, nil)
+  assert page.status == 200
+  assert render_path(PAGES, BASE, "/problems/" + code + ".md", nil).status == 200
+end
+
+# Every page listed in llms.txt and the sitemap resolves to its twin (C-L).
+llms = llms_txt(PAGES, BASE, "")
+pages_listed = PAGES.ordered
+assert pages_listed.size >= 20
+pages_listed.each do |page|
+  assert llms.includes?(BASE + markdown_path(page.path))
+  assert render_path(PAGES, BASE, markdown_path(page.path).gsub(BASE, ""), nil).status == 200
+  assert sitemap(PAGES, BASE).includes?("<loc>" + BASE + page.path + "</loc>")
+end
+assert llms_full(PAGES, BASE).includes?("# API reference")
+
+# The API reference is generated from the OpenAPI document: every path it lists is in the page.
+assert render_path(PAGES, BASE, "/api.md", nil).body.includes?("`POST /api/v1/run`")
+assert render_path(PAGES, BASE, "/api.md", nil).body.includes?("`GET /api/v1/runs/{id}`")
+
+# Explain's splice works on bytes, for one line and across lines (the compiler's columns).
+assert apply_edit("abcdef", 1, 3, 2, "XY") == "abXYef"
+assert apply_edit("a\nbc\n", 2, 2, 1, "Z") == "a\nbZ\n"
+assert apply_edit("abc", 9, 1, 1, "Q") == "abc"
+
+# Spec sections come from the release's SPEC.md heading and its first paragraph.
+spec = SpecIndex.new("/nonexistent", "0.22.0")
+spec.load("# Title\n\n### III.13 Unsafe code: **BUILT**\n\nA module that handles raw memory says so.\n", "0.22.0")
+section = spec.lookup("III.13")
+assert section.nil? == false
+assert section.as(SpecSection).title == "Unsafe code"
+assert section.as(SpecSection).excerpt == "A module that handles raw memory says so."
+assert section.as(SpecSection).url == "https://github.com/iyilang/iyi/blob/v0.22.0/SPEC.md#L3"

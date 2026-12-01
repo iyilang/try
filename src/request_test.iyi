@@ -1,0 +1,52 @@
+module src/request_test
+
+import src/request::{parse_request, RunRequest, media_type, Expectation}
+import src/problem::{Problem}
+
+# Content-Type is refused unless it is application/json, parameters aside (C-A, C-E 415).
+assert media_type("application/json; charset=utf-8") == "application/json"
+assert media_type("Application/JSON") == "application/json"
+assert media_type(nil) == ""
+
+refused = parse_request("text/plain", "{\"source\":\"puts 1\"}")
+assert refused.is_a?(Problem)
+assert refused.as(Problem).code == "unsupported-media-type"
+assert refused.as(Problem).status == 415
+assert parse_request(nil, "{\"source\":\"puts 1\"}").as(Problem).status == 415
+assert parse_request("application/x-www-form-urlencoded", "source=puts").as(Problem).status == 415
+
+ok = parse_request("application/json; charset=utf-8", "{\"source\":\"puts 1\"}")
+assert ok.is_a?(RunRequest)
+assert ok.as(RunRequest).source == "puts 1"
+assert ok.as(RunRequest).stdin == ""
+assert !ok.as(RunRequest).fresh
+
+# Source and stdin are each limited to 65,536 bytes (C-E 413).
+big = "x" * 65537
+too_big = parse_request("application/json", "{\"source\":\"" + big + "\"}")
+assert too_big.as(Problem).code == "source-too-large"
+assert too_big.as(Problem).status == 413
+exact = "x" * 65536
+assert parse_request("application/json", "{\"source\":\"" + exact + "\"}").is_a?(RunRequest)
+stdin_big = parse_request("application/json", "{\"source\":\"puts 1\",\"stdin\":\"" + big + "\"}")
+assert stdin_big.as(Problem).code == "stdin-too-large"
+
+# A body that is not a JSON object, or lacks source, or has a wrong type, is 400.
+assert parse_request("application/json", "{\"source\":").as(Problem).code == "invalid-request"
+assert parse_request("application/json", "[1,2]").as(Problem).code == "invalid-request"
+assert parse_request("application/json", "{}").as(Problem).code == "invalid-request"
+assert parse_request("application/json", "{\"source\":3}").as(Problem).status == 400
+assert parse_request("application/json", "{\"source\":\"puts 1\",\"fresh\":\"yes\"}").as(Problem).code == "invalid-request"
+assert parse_request("application/json", "{\"source\":\"puts 1\",\"stdin\":4}").as(Problem).code == "invalid-request"
+assert parse_request("application/json", "{\"source\":\"puts 1\",\"version\":[]}").as(Problem).code == "invalid-request"
+
+# The expect object: stdout as a string, exit_code as an integer.
+expected = parse_request("application/json", "{\"source\":\"puts 2\",\"expect\":{\"stdout\":\"2\\n\",\"exit_code\":0},\"fresh\":true}")
+assert expected.is_a?(RunRequest)
+assert expected.as(RunRequest).expect.nil? == false
+assert expected.as(RunRequest).expect.as(Expectation).stdout == "2\n"
+assert expected.as(RunRequest).expect.as(Expectation).exit_code == 0
+assert expected.as(RunRequest).fresh
+assert parse_request("application/json", "{\"source\":\"x\",\"expect\":{\"exit_code\":\"0\"}}").as(Problem).code == "invalid-request"
+assert parse_request("application/json", "{\"source\":\"x\",\"expect\":{\"stdout\":5}}").as(Problem).code == "invalid-request"
+assert parse_request("application/json", "{\"source\":\"x\",\"expect\":\"yes\"}").as(Problem).code == "invalid-request"

@@ -1,0 +1,61 @@
+module src/doubles
+
+import web/iyi_web/store::{ArrayStore}
+import src/runner::{Runner, RunnerReply, RunnerFailure}
+import src/service::{LogSink}
+
+# A runner that answers with a scripted result and counts its calls. Tests
+# use it for the contract guards: that a failure is never retried, and that
+# a request that never reaches a runner never calls one.
+pub class ScriptedRunner < Runner
+  getter calls : Int32
+  getter last_source : String
+  getter last_timeout_ms : Int32
+  @answer : RunnerReply | RunnerFailure
+
+  def initialize(@answer : RunnerReply | RunnerFailure)
+    @calls = 0
+    @last_source = ""
+    @last_timeout_ms = 0
+  end
+
+  def execute(mode : String, source : String, stdin : String, wall_ms : Int32, timeout_ms : Int32) : RunnerReply | RunnerFailure
+    @calls += 1
+    @last_source = source
+    @last_timeout_ms = timeout_ms
+    @answer
+  end
+end
+
+# A log sink that keeps its lines, so a test can read what was written.
+pub class MemorySink < LogSink
+  @lines : ArrayStore(String)
+
+  def initialize
+    @lines = ArrayStore(String).new
+  end
+
+  def write(line : String) : Nil
+    @lines.update { |list| list << line; nil }
+  end
+
+  def all : Array(String)
+    @lines.to_a
+  end
+end
+
+# Production's sink: one JSON line per request on standard output.
+pub class StdoutSink < LogSink
+  def write(line : String) : Nil
+    puts line
+  end
+end
+
+pub def ok_reply(stdout : String) : RunnerReply
+  RunnerReply.new("run", 0, nil, false, stdout, "", false, false, nil, nil, 120_i64, 15_i64, "iyi 0.22.0")
+end
+
+pub def compile_error_reply : RunnerReply
+  diagnostics = "[{\"file\":\"/work/main.iyi\",\"line\":1,\"column\":1,\"size\":1,\"message\":\"type must be Int32, not String\"}]"
+  RunnerReply.new("compile", nil, nil, false, "", "", false, false, diagnostics, nil, 90_i64, 0_i64, "iyi 0.22.0")
+end

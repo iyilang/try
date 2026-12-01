@@ -1,0 +1,32 @@
+module src/gallery
+
+import web/iyi_web/store::{HashStore}
+import src/content::{read_examples, examples_json, example_json}
+
+# The examples the API serves: the list, and each example's detail. Built
+# once at startup from content/examples, so a missing file stops the program.
+pub class Gallery
+  @list : String
+  @details : HashStore(String, String)
+
+  def initialize(dir : String, compiler : String)
+    examples = read_examples(dir)
+    @list = examples_json(examples, compiler)
+    @details = HashStore(String, String).new
+    examples.each do |example|
+      remember(example.slug, example_json(example, compiler))
+    end
+  end
+
+  def remember(slug : String, text : String) : Nil
+    @details.update { |details| details[slug] = text; nil }
+  end
+
+  def list : String
+    @list
+  end
+
+  def detail(slug : String) : String?
+    @details[slug]?
+  end
+end

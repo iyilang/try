@@ -1,0 +1,170 @@
+module src/explain
+
+import std/json::{JSON, Any, Builder}
+import std/file::{File}
+import web/iyi_web/store::{HashStore}
+import src/jsonx::{str_of, i32_of, array_of, hash_of}
+
+# Explain (contract C-A): the compiler's diagnostics, enriched with the SPEC
+# section each cites, the compiler's suggested edit, the source with that
+# edit applied, and the guide chapters that list the section (none until the
+# guides ship). Deterministic: no language model is involved.
+
+EXCERPT_CHARS = 280
+
+pub struct SpecSection
+  getter id : String
+  getter title : String
+  getter excerpt : String
+  getter url : String
+
+  def initialize(@id : String, @title : String, @excerpt : String, @url : String)
+  end
+end
+
+# The sections of the release's SPEC.md, by id such as "III.13". The URL
+# names the tag and the line of the file that was read. The release tarball
+# and the repository may number lines differently, so that link is checked
+# when the image is built, not assumed.
+pub class SpecIndex
+  @sections : HashStore(String, SpecSection)
+
+  def initialize(path : String, version : String)
+    @sections = HashStore(String, SpecSection).new
+    if File.exists?(path)
+      load(File.read(path), version)
+    end
+  end
+
+  def load(text : String, version : String) : Nil
+    lines = text.split('\n')
+    i = 0
+    while i < lines.size
+      if lines[i].starts_with?("### ")
+        section = section_at(lines, i, version)
+        remember(section) if section
+      end
+      i += 1
+    end
+  end
+
+  def remember(section : SpecSection) : Nil
+    @sections.update { |sections| sections[section.id] = section; nil }
+  end
+
+  def lookup(id : String) : SpecSection?
+    @sections[id]?
+  end
+
+  def size : Int32
+    @sections.size
+  end
+
+  def section_at(lines : Array(String), at : Int32, version : String) : SpecSection?
+    rest = lines[at][4, lines[at].size - 4]
+    parts = rest.split(' ')
+    id = parts[0]
+    return nil unless id.includes?(".") && (id.starts_with?("I") || id.starts_with?("V") || id.starts_with?("X"))
+    title_text = rest[id.size + 1, rest.size - id.size - 1]
+    title = title_text.split(':')[0].strip.gsub("*", "").strip
+    excerpt = ""
+    j = at + 1
+    while j < lines.size && excerpt.size < EXCERPT_CHARS && !lines[j].starts_with?("#")
+      text = lines[j].strip
+      if text.empty?
+        break unless excerpt.empty?
+      else
+        excerpt = excerpt.empty? ? text : excerpt + " " + text
+      end
+      j += 1
+    end
+    excerpt = excerpt[0, EXCERPT_CHARS] if excerpt.size > EXCERPT_CHARS
+    url = "https://github.com/iyilang/iyi/blob/v" + version + "/SPEC.md#L" + (at + 1).to_s
+    SpecSection.new(id, title, excerpt, url)
+  end
+end
+
+# Applies the compiler's splice to `source`: `size` bytes starting at `line`
+# and `column` (both 1-based, the column counted in bytes) are replaced by
+# `replacement`. A splice outside the source changes nothing.
+pub def apply_edit(source : String, line : Int32, column : Int32, size : Int32, replacement : String) : String
+  return source if line < 1 || column < 1
+  bytes = [] of UInt8
+  source.each_byte { |b| bytes << b }
+  offset = 0
+  current = 1
+  while current < line && offset < bytes.size
+    while offset < bytes.size && bytes[offset] != 10_u8
+      offset += 1
+    end
+    offset += 1 if offset < bytes.size
+    current += 1
+  end
+  start = offset + column - 1
+  return source if start > bytes.size
+  finish = start + size
+  finish = bytes.size if finish > bytes.size
+  String.new(bytes, 0, start) + replacement + String.new(bytes, finish, bytes.size - finish)
+end
+
+# The diagnostics array as explain returns it, as JSON text.
+pub def enrich(diagnostics : String?, source : String, index : SpecIndex) : String
+  items = diagnostics ? JSON.parse?(diagnostics) : nil
+  list = items ? items.as_a? : nil
+  JSON.build do |json|
+    json.array do
+      (list || [] of Any).each do |entry|
+        found = entry.as_h?
+        next if found.nil?
+        enrich_one(json, found, source, index)
+      end
+    end
+  end
+end
+
+def enrich_one(json : Builder, found : Hash(String, Any), source : String, index : SpecIndex) : Nil
+  json.object do
+    json.field("file", "main.iyi")
+    json.field("line", i32_of(found, "line") || 0)
+    json.field("column", i32_of(found, "column") || 0)
+    json.field("size", i32_of(found, "size") || 0)
+    json.field("message", str_of(found, "message") || "")
+    ids = array_of(found, "spec") || [] of Any
+    json.field("spec_sections") do
+      json.array do
+        ids.each do |raw|
+          id = raw.as_s? || ""
+          section = index.lookup(id)
+          json.object do
+            json.field("id", id)
+            json.field("title", section ? section.title : nil)
+            json.field("excerpt", section ? section.excerpt : nil)
+            json.field("url", section ? section.url : nil)
+          end
+        end
+      end
+    end
+    edit = hash_of(found, "suggested_edit")
+    if edit
+      line = i32_of(edit, "line") || 1
+      column = i32_of(edit, "column") || 1
+      size = i32_of(edit, "size") || 0
+      replacement = str_of(edit, "replacement") || ""
+      json.field("suggested_edit") do
+        json.object do
+          json.field("line", line)
+          json.field("column", column)
+          json.field("size", size)
+          json.field("replacement", replacement)
+        end
+      end
+      json.field("fixed_source", apply_edit(source, line, column, size, replacement))
+    else
+      json.field("suggested_edit", nil)
+      json.field("fixed_source", nil)
+    end
+    json.field("guides") do
+      json.array { }
+    end
+  end
+end

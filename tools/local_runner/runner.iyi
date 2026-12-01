@@ -1,0 +1,115 @@
+module tools/local_runner/runner
+
+# A C-R stand-in for LOCAL end-to-end tests of the front only. It runs the real
+# iyi compiler on the machine it is started on, with no confinement at all.
+# It is never deployed, and nothing in the release path uses it. The sandbox is
+# iyi-try-runner, built from runner/ by R1; this only lets the front's HTTP path
+# be exercised without Docker.
+#
+import src/jsonx::{str_of}
+
+import web/iyi_web/dsl::*
+import web/iyi_web/config::*
+import std/json::{JSON, Any}
+import std/process::{Process, ProcessResult}
+import std/file::{File}
+import std/dir::{Dir}
+import std/time::{Time, Span}
+import std/random::{Random}
+import std/env::{ENV}
+import std/file_utils::{FileUtils}
+
+config.reject_unreadable_body = false
+
+def iyi_bin : String
+  ENV["IYI_BIN"]? || "iyi"
+end
+
+def elapsed_ms(started : Span) : Int64
+  (Time.monotonic - started).total_milliseconds.to_i64
+end
+
+# One C-R answer. `phase` and the rest are the fields contract C-R fixes.
+def answer(phase : String, exit_code : Int32?, stdout : String, stderr : String, diagnostics : String?, formatted : String?, compile_ms : Int64, run_ms : Int64) : String
+  JSON.build do |json|
+    json.object do
+      json.field("phase", phase)
+      json.field("exit_code", exit_code)
+      json.field("signal", nil)
+      json.field("timed_out", false)
+      json.field("stdout", stdout)
+      json.field("stderr", stderr)
+      json.field("stdout_truncated", false)
+      json.field("stderr_truncated", false)
+      json.field("diagnostics") do
+        if diagnostics && !diagnostics.empty?
+          json.raw(diagnostics)
+        else
+          json.null
+        end
+      end
+      json.field("formatted", formatted)
+      json.field("compile_ms", compile_ms)
+      json.field("run_ms", run_ms)
+      json.field("compiler", "iyi 0.22.0 (built on Crystal 1.22.0-dev [259a875] (2026-11-22))")
+    end
+  end
+end
+
+post "/execute" do |env|
+  env.response.content_type = "application/json; charset=utf-8"
+  fields = JSON.parse?(env.request.body)
+  hash = fields ? fields.as_h? : nil
+  if hash.nil?
+    env.response.status_code = 400
+    next "{\"error\":\"not json\"}"
+  end
+  mode = str_of(hash, "mode") || "run"
+  source = str_of(hash, "source") || ""
+  stdin = str_of(hash, "stdin") || ""
+  dir = "/tmp/local_runner_" + Random.rand(1_000_000_000).to_s
+  Dir.mkdir_p(dir)
+  File.write(dir + "/main.iyi", source)
+  body = ""
+  if mode == "format"
+    formatted = Process.run(iyi_bin, ["tool", "format", "-"], input: source, chdir: dir)
+    if formatted.is_a?(ProcessResult)
+      done = formatted.as(ProcessResult)
+      body = answer("compile", done.exit_code, "", done.stderr, nil, done.stdout, 0_i64, 0_i64)
+    end
+  elsif mode == "check"
+    started = Time.monotonic
+    checked = Process.run(iyi_bin, ["check", "-f", "json", "main.iyi"], chdir: dir)
+    compile_ms = elapsed_ms(started)
+    if checked.is_a?(ProcessResult)
+      done = checked.as(ProcessResult)
+      diagnostics = done.exit_code == 0 ? nil : (done.stdout.strip.empty? ? done.stderr.strip : done.stdout.strip)
+      body = answer("compile", done.exit_code == 0 ? 0 : nil, "", "", diagnostics, nil, compile_ms, 0_i64)
+    end
+  else
+    started = Time.monotonic
+    built = Process.run(iyi_bin, ["build", "-f", "json", "-o", "prog", "main.iyi"], chdir: dir)
+    compile_ms = elapsed_ms(started)
+    if built.is_a?(ProcessResult) && built.as(ProcessResult).exit_code == 0
+      started_run = Time.monotonic
+      ran = Process.run(dir + "/prog", [] of String, input: stdin, chdir: dir)
+      run_ms = elapsed_ms(started_run)
+      if ran.is_a?(ProcessResult)
+        done = ran.as(ProcessResult)
+        body = answer("run", done.exit_code, done.stdout, done.stderr, nil, nil, compile_ms, run_ms)
+      end
+    elsif built.is_a?(ProcessResult)
+      done = built.as(ProcessResult)
+      body = answer("compile", nil, "", "", (done.stdout.strip.empty? ? done.stderr.strip : done.stdout.strip), nil, compile_ms, 0_i64)
+    end
+  end
+  FileUtils.rm_rf(dir)
+  body
+end
+
+get "/health" do |env|
+  env.response.content_type = "application/json; charset=utf-8"
+  "{\"status\":\"ok\",\"version\":\"0.22.0\",\"confined\":false}"
+end
+
+run

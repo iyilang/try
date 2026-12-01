@@ -1,0 +1,92 @@
+module src/problem
+
+import std/json::{JSON}
+
+# RFC 9457 problem details, the one error shape every API answer uses
+# (contract C-E). A problem's `type` is `<base>/problems/<code>`, a real
+# page with a Markdown twin, so an agent can read what the code means.
+
+# The status each code answers with. An unknown code is a bug in this
+# program, so it answers 500 rather than something invented.
+pub def problem_status(code : String) : Int32
+  case code
+  when "invalid-request"       then 400
+  when "blocked"               then 403
+  when "not-found"             then 404
+  when "method-not-allowed"    then 405
+  when "source-too-large"      then 413
+  when "stdin-too-large"       then 413
+  when "unsupported-media-type" then 415
+  when "unsupported-version"   then 422
+  when "rate-limited"          then 429
+  when "concurrent-run"        then 429
+  when "busy"                  then 503
+  when "daily-budget-exhausted" then 503
+  when "runner-unavailable"    then 503
+  when "runner-failed"         then 502
+  when "runner-timeout"        then 504
+  else                              500
+  end
+end
+
+pub def problem_title(code : String) : String
+  case code
+  when "invalid-request"        then "The request is not valid"
+  when "blocked"                then "This client is not allowed to run code"
+  when "not-found"              then "Not found"
+  when "method-not-allowed"     then "Method not allowed"
+  when "source-too-large"       then "The source is too large"
+  when "stdin-too-large"        then "The stdin is too large"
+  when "unsupported-media-type" then "The request body must be application/json"
+  when "unsupported-version"    then "That compiler version is not offered"
+  when "rate-limited"           then "Too many requests from this client"
+  when "concurrent-run"         then "A run from this client is already in progress"
+  when "busy"                   then "The sandbox is busy"
+  when "daily-budget-exhausted" then "The daily sandbox budget is spent"
+  when "runner-unavailable"     then "The sandbox is not available"
+  when "runner-failed"          then "The sandbox failed while running the program"
+  when "runner-timeout"         then "The sandbox did not answer in time"
+  else                               "Internal error"
+  end
+end
+
+# Every code this program can answer with. The docs pages are checked
+# against this list, so a code cannot ship without its page.
+pub def problem_codes : Array(String)
+  [
+    "invalid-request", "blocked", "not-found", "method-not-allowed",
+    "source-too-large", "stdin-too-large", "unsupported-media-type",
+    "unsupported-version", "rate-limited", "concurrent-run", "busy",
+    "daily-budget-exhausted", "runner-unavailable", "runner-failed",
+    "runner-timeout", "internal",
+  ]
+end
+
+pub struct Problem
+  getter code : String
+  getter status : Int32
+  getter title : String
+  getter detail : String
+  getter retry_after : Int32?
+
+  def initialize(@code : String, @detail : String, @retry_after : Int32? = nil)
+    @status = problem_status(@code)
+    @title = problem_title(@code)
+  end
+
+  # The RFC 9457 document. `base` is PUBLIC_BASE_URL, so the type URL is
+  # absolute and resolves on the site that answered.
+  def document(base : String) : String
+    JSON.build do |json|
+      json.object do
+        json.field("type", base + "/problems/" + @code)
+        json.field("title", @title)
+        json.field("status", @status)
+        json.field("detail", @detail)
+        if seconds = @retry_after
+          json.field("retry_after", seconds)
+        end
+      end
+    end
+  end
+end

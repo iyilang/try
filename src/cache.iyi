@@ -1,0 +1,93 @@
+module src/cache
+
+import web/iyi_web/store::{HashStore}
+
+# Results by canonical id (spec 3.7): an in-memory LRU-ish table kept for
+# 24 hours, capped at 64 MiB of stored text. Nothing is written to disk and
+# nothing is logged. A restart empties it.
+
+CACHE_TTL_MS = 86_400_000_i64
+CACHE_CAP_BYTES = 67_108_864_i64
+ENTRY_OVERHEAD_BYTES = 512_i64
+
+# One recorded run: the runner's answer plus when it ran and which compiler
+# ran it. Request-specific fields (check, cached, duration of a hit) are
+# computed per request and are not stored here.
+pub struct Recorded
+  getter version : String
+  getter mode : String
+  getter phase : String
+  getter exit_code : Int32?
+  getter signal : String?
+  getter timed_out : Bool
+  getter stdout : String
+  getter stderr : String
+  getter stdout_truncated : Bool
+  getter stderr_truncated : Bool
+  getter diagnostics : String?
+  getter formatted : String?
+  getter compile_ms : Int64
+  getter run_ms : Int64
+  getter compiler : String
+  getter ran_ms : Int64
+
+  def initialize(@version : String, @mode : String, @phase : String, @exit_code : Int32?, @signal : String?,
+                 @timed_out : Bool, @stdout : String, @stderr : String, @stdout_truncated : Bool,
+                 @stderr_truncated : Bool, @diagnostics : String?, @formatted : String?,
+                 @compile_ms : Int64, @run_ms : Int64, @compiler : String, @ran_ms : Int64)
+  end
+
+  def bytes : Int64
+    total = ENTRY_OVERHEAD_BYTES + @stdout.bytesize.to_i64 + @stderr.bytesize.to_i64
+    total += (@diagnostics || "").bytesize.to_i64
+    total += (@formatted || "").bytesize.to_i64
+    total
+  end
+
+  def expired?(now_ms : Int64) : Bool
+    now_ms - @ran_ms >= CACHE_TTL_MS
+  end
+end
+
+pub class Cache
+  @items : HashStore(String, Recorded)
+
+  def initialize
+    @items = HashStore(String, Recorded).new
+  end
+
+  # The recorded run for `id`, or nil when absent or older than 24 hours.
+  def get(id : String, now_ms : Int64) : Recorded?
+    found = @items[id]?
+    return nil if found.nil?
+    return nil if found.expired?(now_ms)
+    found
+  end
+
+  # Stores a run, replacing any earlier one under the same id. When the
+  # table would pass the cap, expired entries go first; if it still would,
+  # the run is not stored and the answer says so by its absence. Answers
+  # whether it was stored.
+  def put(id : String, recorded : Recorded, now_ms : Int64) : Bool
+    @items.update do |items|
+      items.keys.each do |k|
+        old = items[k]?
+        items.delete(k) if old && old.expired?(now_ms)
+      end
+      used = 0_i64
+      items.each_value { |v| used += v.bytes }
+      previous = items[id]?
+      used -= previous.bytes if previous
+      if used + recorded.bytes > CACHE_CAP_BYTES
+        false
+      else
+        items[id] = recorded
+        true
+      end
+    end
+  end
+
+  def size : Int32
+    @items.size
+  end
+end

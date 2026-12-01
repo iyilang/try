@@ -1,0 +1,91 @@
+module src/request
+
+import std/json::{JSON, Any}
+import src/problem::{Problem}
+import src/jsonx::{str_of, bool_of, i32_of, hash_of}
+
+# Validation of run, check, format and explain bodies (contract C-A). Every
+# refusal is a Problem with its C-E code. Nothing reaches the runner from an
+# invalid request, and nothing is logged from one.
+
+MAX_TEXT_BYTES = 65536
+# The JSON around two maximal strings, with escaping, fits in this.
+MAX_BODY_BYTES = 262144
+
+pub struct Expectation
+  getter stdout : String?
+  getter exit_code : Int32?
+
+  def initialize(@stdout : String?, @exit_code : Int32?)
+  end
+end
+
+pub struct RunRequest
+  getter source : String
+  getter stdin : String
+  getter version : String?
+  getter fresh : Bool
+  getter expect : Expectation?
+
+  def initialize(@source : String, @stdin : String, @version : String?, @fresh : Bool, @expect : Expectation?)
+  end
+end
+
+# The media type without parameters, in lower case:
+# "application/json; charset=utf-8" is "application/json".
+pub def media_type(content_type : String?) : String
+  return "" if content_type.nil?
+  content_type.split(';')[0].strip.downcase
+end
+
+pub def parse_request(content_type : String?, body : String) : RunRequest | Problem
+  return Problem.new("unsupported-media-type", "send Content-Type: application/json") unless media_type(content_type) == "application/json"
+  return Problem.new("source-too-large", "the request body is larger than the limit") if body.bytesize > MAX_BODY_BYTES
+  parsed = JSON.parse?(body)
+  fields = parsed ? parsed.as_h? : nil
+  return Problem.new("invalid-request", "the body must be a JSON object") if fields.nil?
+
+  source = str_of(fields, "source")
+  return Problem.new("invalid-request", "source is required and must be a string") if source.nil?
+  return Problem.new("source-too-large", "source is larger than 65536 bytes") if source.bytesize > MAX_TEXT_BYTES
+
+  stdin = ""
+  if fields["stdin"]?
+    text = str_of(fields, "stdin")
+    return Problem.new("invalid-request", "stdin must be a string") if text.nil?
+    return Problem.new("stdin-too-large", "stdin is larger than 65536 bytes") if text.bytesize > MAX_TEXT_BYTES
+    stdin = text
+  end
+
+  version = nil
+  if fields["version"]?
+    version = str_of(fields, "version")
+    return Problem.new("invalid-request", "version must be a string") if version.nil?
+  end
+
+  fresh = false
+  if fields["fresh"]?
+    flag = bool_of(fields, "fresh")
+    return Problem.new("invalid-request", "fresh must be true or false") if flag.nil?
+    fresh = flag
+  end
+
+  expect = nil
+  if fields["expect"]?
+    shape = hash_of(fields, "expect")
+    return Problem.new("invalid-request", "expect must be an object") if shape.nil?
+    out_text = nil
+    if shape["stdout"]?
+      out_text = str_of(shape, "stdout")
+      return Problem.new("invalid-request", "expect.stdout must be a string") if out_text.nil?
+    end
+    code_value = nil
+    if shape["exit_code"]?
+      code_value = i32_of(shape, "exit_code")
+      return Problem.new("invalid-request", "expect.exit_code must be an integer") if code_value.nil?
+    end
+    expect = Expectation.new(out_text, code_value)
+  end
+
+  RunRequest.new(source, stdin, version, fresh, expect)
+end

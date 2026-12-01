@@ -1,0 +1,215 @@
+module src/governor
+
+import web/iyi_web/store::{HashStore}
+import src/limits::{Bucket, bucket_key, take_token, tokens_at, seconds_for, utc_day, seconds_to_midnight}
+
+# The front's counters. Each check and its update is one `update` call, so
+# two requests cannot both take the last token or the last slot.
+#
+# Honest bounds (spec 3.5): the per-client buckets are fairness only, since
+# the client address behind Hosting is not guaranteed. The counters live in
+# memory, so a restart resets them. The hard cost bound is the infra caps:
+# runner max instances times vCPUs times seconds in a day times the price.
+# The daily budget here is a best-effort fairness and cost guard, not a
+# durable limit.
+
+pub struct ClientVerdict
+  getter allowed : Bool
+  getter concurrent : Bool
+  getter retry_after : Int32
+  getter remaining : Float64
+  getter capacity : Float64
+
+  def initialize(@allowed : Bool, @concurrent : Bool, @retry_after : Int32, @remaining : Float64, @capacity : Float64)
+  end
+end
+
+# A client holds one in-flight run and a bucket of ten runs, one returned
+# every six seconds. Highlighting has its own bucket of 120 a minute.
+RUN_CAPACITY = 10.0
+RUN_REFILL_MS = 6000_i64
+HIGHLIGHT_CAPACITY = 120.0
+HIGHLIGHT_REFILL_MS = 500_i64
+STALE_BUCKET_MS = 3_600_000_i64
+MAX_TRACKED_CLIENTS = 20_000
+
+pub class Governor
+  @clients : HashStore(String, Bucket)
+  @globals : HashStore(String, Int64)
+  @slots : Int32
+  @queue_limit : Int32
+  @queue_wait_ms : Int64
+  @budget_ms : Int64
+
+  def initialize(@slots : Int32, @queue_limit : Int32, @queue_wait_ms : Int64, @budget_ms : Int64)
+    @clients = HashStore(String, Bucket).new
+    @globals = HashStore(String, Int64).new
+  end
+
+  # Takes a run token for `address` and claims its single in-flight slot.
+  # A token is spent even when the answer is served from cache.
+  def admit_run(address : String, now_ms : Int64) : ClientVerdict
+    key = "run:" + bucket_key(address)
+    @clients.update do |buckets|
+      prune(buckets, now_ms)
+      current = buckets[key]? || Bucket.new(RUN_CAPACITY, now_ms)
+      if current.inflight
+        next_bucket = current
+        buckets[key] = next_bucket
+        ClientVerdict.new(false, true, 1, current.tokens, RUN_CAPACITY)
+      else
+        taken = take_token(current, now_ms, RUN_CAPACITY, RUN_REFILL_MS)
+        if taken.allowed
+          buckets[key] = taken.bucket.with_inflight(true)
+        else
+          buckets[key] = taken.bucket
+        end
+        ClientVerdict.new(taken.allowed, false, taken.retry_after, taken.remaining, RUN_CAPACITY)
+      end
+    end
+  end
+
+  def finish_run(address : String) : Nil
+    key = "run:" + bucket_key(address)
+    @clients.update do |buckets|
+      current = buckets[key]?
+      buckets[key] = current.with_inflight(false) if current
+      nil
+    end
+  end
+
+  # One highlight token from its own bucket; no in-flight slot.
+  def admit_highlight(address : String, now_ms : Int64) : ClientVerdict
+    key = "highlight:" + bucket_key(address)
+    @clients.update do |buckets|
+      prune(buckets, now_ms)
+      current = buckets[key]? || Bucket.new(HIGHLIGHT_CAPACITY, now_ms)
+      taken = take_token(current, now_ms, HIGHLIGHT_CAPACITY, HIGHLIGHT_REFILL_MS)
+      buckets[key] = taken.bucket
+      ClientVerdict.new(taken.allowed, false, taken.retry_after, taken.remaining, HIGHLIGHT_CAPACITY)
+    end
+  end
+
+  # The caller's run bucket without spending a token, for the RateLimit
+  # headers and GET /limits. Refill is read, never taken.
+  def peek_run(address : String, now_ms : Int64) : ClientVerdict
+    key = "run:" + bucket_key(address)
+    @clients.read do |buckets|
+      current = buckets[key]? || Bucket.new(RUN_CAPACITY, now_ms)
+      available = tokens_at(current, now_ms, RUN_CAPACITY, RUN_REFILL_MS)
+      wait = available >= 1.0 ? 0 : seconds_for(1.0 - available, RUN_REFILL_MS)
+      ClientVerdict.new(available >= 1.0, current.inflight, wait, available, RUN_CAPACITY)
+    end
+  end
+
+  # Drops buckets nobody has used for an hour, once the table is large, so
+  # a flood of addresses cannot grow it without bound.
+  def prune(buckets : Hash(String, Bucket), now_ms : Int64) : Nil
+    return if buckets.size <= MAX_TRACKED_CLIENTS
+    buckets.keys.each do |k|
+      stale = buckets[k]?
+      if stale && !stale.inflight && now_ms - stale.stamp_ms > STALE_BUCKET_MS
+        buckets.delete(k)
+      end
+    end
+  end
+
+  # Claims a runner slot. Waits in a queue of `queue_limit` for at most
+  # `queue_wait_ms`; answers false when the queue is full or the wait ends.
+  def acquire_slot(wait_ms : Int64) : Bool
+    outcome = @globals.update do |globals|
+      running = globals["inflight"]? || 0_i64
+      queued = globals["queued"]? || 0_i64
+      if running < @slots
+        globals["inflight"] = running + 1
+        1
+      elsif queued < @queue_limit
+        globals["queued"] = queued + 1
+        2
+      else
+        0
+      end
+    end
+    return true if outcome == 1
+    return false if outcome == 0
+    waited = 0_i64
+    while waited < wait_ms
+      sleep_ms(50_i64)
+      waited += 50_i64
+      got = @globals.update do |globals|
+        running = globals["inflight"]? || 0_i64
+        if running < @slots
+          globals["inflight"] = running + 1
+          globals["queued"] = (globals["queued"]? || 1_i64) - 1
+          true
+        else
+          false
+        end
+      end
+      return true if got
+    end
+    @globals.update do |globals|
+      globals["queued"] = (globals["queued"]? || 1_i64) - 1
+      nil
+    end
+    false
+  end
+
+  def release_slot : Nil
+    @globals.update do |globals|
+      globals["inflight"] = (globals["inflight"]? || 1_i64) - 1
+      nil
+    end
+  end
+
+  # Whether the day's budget has room, and the seconds until it renews
+  # when it does not. A new UTC day starts the budget again.
+  def budget_room(now_ms : Int64) : ClientVerdict
+    @globals.update do |globals|
+      today = utc_day(now_ms)
+      if (globals["budget_day"]? || -1_i64) != today
+        globals["budget_day"] = today
+        globals["budget_used_ms"] = 0_i64
+      end
+      used = globals["budget_used_ms"]? || 0_i64
+      if used < @budget_ms
+        ClientVerdict.new(true, false, 0, (@budget_ms - used).to_f, @budget_ms.to_f)
+      else
+        first = (globals["budget_logged_day"]? || -1_i64) != today
+        globals["budget_logged_day"] = today
+        ClientVerdict.new(false, first, seconds_to_midnight(now_ms), 0.0, @budget_ms.to_f)
+      end
+    end
+  end
+
+  # Records runner time after a run. The check before a run and this charge
+  # are separate, so the last run can end past the budget by one run's time;
+  # concurrency is capped at the slot count, which bounds that overshoot.
+  def charge_budget(now_ms : Int64, runner_ms : Int64) : Nil
+    @globals.update do |globals|
+      today = utc_day(now_ms)
+      if (globals["budget_day"]? || -1_i64) != today
+        globals["budget_day"] = today
+        globals["budget_used_ms"] = 0_i64
+      end
+      globals["budget_used_ms"] = (globals["budget_used_ms"]? || 0_i64) + runner_ms
+      nil
+    end
+  end
+
+  def budget_used_ms(now_ms : Int64) : Int64
+    @globals.read do |globals|
+      today = utc_day(now_ms)
+      if (globals["budget_day"]? || -1_i64) != today
+        0_i64
+      else
+        globals["budget_used_ms"]? || 0_i64
+      end
+    end
+  end
+end
+
+# Milliseconds of sleep, as one place to change the waiting.
+def sleep_ms(ms : Int64) : Nil
+  sleep(ms.to_i32)
+end

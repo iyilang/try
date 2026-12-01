@@ -1,0 +1,9 @@
+module src/cache_key_test
+
+import src/cache_key::{result_id}
+
+id = result_id("0.22.0", "run", "puts 1\n", "")
+assert id == result_id("0.22.0", "run", "puts 1\n", "")
+assert id != result_id("0.22.0", "check", "puts 1\n", "")
+assert id != result_id("0.22.0", "run", "puts 1\n", "input")
+assert id != result_id("0.22.0", "run", "puts 2\n", "")

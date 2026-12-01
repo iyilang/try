@@ -1,0 +1,214 @@
+module src/limits
+
+# Pure limit arithmetic: which address a request is from, the token bucket,
+# the UTC day for the daily budget, and CIDR blocklist matching. No state
+# lives here; the governor keeps the state and calls these.
+#
+# Per-client limits are fairness only. Behind Firebase Hosting the client
+# address is not a documented guarantee (spec E-ip), so cost is bounded by
+# the global caps and the daily budget, never by an address.
+
+pub struct Bucket
+  getter tokens : Float64
+  getter stamp_ms : Int64
+  getter inflight : Bool
+
+  def initialize(@tokens : Float64, @stamp_ms : Int64, @inflight : Bool = false)
+  end
+
+  def with_inflight(value : Bool) : Bucket
+    Bucket.new(@tokens, @stamp_ms, value)
+  end
+end
+
+pub struct TakeResult
+  getter allowed : Bool
+  getter remaining : Float64
+  getter retry_after : Int32
+  getter bucket : Bucket
+
+  def initialize(@allowed : Bool, @remaining : Float64, @retry_after : Int32, @bucket : Bucket)
+  end
+end
+
+# The address the request came from, by the source the deployment names.
+# `fastly-client-ip` reads the header Hosting sets; `x-forwarded-for` reads
+# the entry `hops` places from the right, skipping what Hosting appended.
+# Anything missing answers "unknown", which shares one bucket and is
+# logged as such.
+pub def client_address(source : String, fastly : String?, forwarded : String?, hops : Int32) : String
+  if source == "fastly-client-ip"
+    value = fastly
+    return "unknown" if value.nil? || value.strip.empty?
+    return value.strip
+  end
+  return "unknown" if forwarded.nil?
+  entries = forwarded.split(',')
+  index = entries.size - hops
+  return "unknown" if index < 0
+  entry = entries[index].strip
+  entry.empty? ? "unknown" : entry
+end
+
+# Hextets of an IPv6 address, or nil. A zone suffix is not accepted.
+pub def ipv6_hextets(address : String) : Array(Int32)?
+  return nil unless address.includes?(":")
+  segs = address.split(':')
+  # "::" at either end leaves one artifact empty segment behind it.
+  segs = segs[1, segs.size - 1] if address.starts_with?(":")
+  segs = segs[0, segs.size - 1] if address.ends_with?(":")
+  # Exactly one empty segment may remain: it is where the "::" stood.
+  gap = -1
+  i = 0
+  while i < segs.size
+    if segs[i].empty?
+      return nil if gap >= 0
+      gap = i
+    end
+    i += 1
+  end
+  head = gap >= 0 ? segs[0, gap] : segs
+  tail = gap >= 0 ? segs[gap + 1, segs.size - gap - 1] : [] of String
+  return nil if gap < 0 && head.size != 8
+  missing = 8 - head.size - tail.size
+  return nil if gap >= 0 && missing < 1
+  groups = [] of Int32
+  head.each do |part|
+    value = hextet(part)
+    return nil if value.nil?
+    groups << value
+  end
+  (gap >= 0 ? missing : 0).times { groups << 0 }
+  tail.each do |part|
+    value = hextet(part)
+    return nil if value.nil?
+    groups << value
+  end
+  groups.size == 8 ? groups : nil
+end
+
+def hextet(part : String) : Int32?
+  return nil if part.empty? || part.size > 4
+  value = 0
+  part.each_char do |c|
+    digit = c.ord
+    if digit >= 48 && digit <= 57
+      value = value * 16 + (digit - 48)
+    elsif digit >= 97 && digit <= 102
+      value = value * 16 + (digit - 87)
+    elsif digit >= 65 && digit <= 70
+      value = value * 16 + (digit - 55)
+    else
+      return nil
+    end
+  end
+  value
+end
+
+# The bucket an address shares. IPv6 keys on its /64, because one customer
+# holds a whole /64; IPv4 keys on the address; anything else is one bucket.
+pub def bucket_key(address : String) : String
+  groups = ipv6_hextets(address)
+  if groups
+    return "v6:" + groups[0, 4].map { |g| g.to_s(16) }.join(":")
+  end
+  address
+end
+
+# Token bucket: `capacity` tokens, one returned every `refill_ms`. A take
+# answers whether a token was there, and how many seconds until one is.
+pub def take_token(bucket : Bucket, now_ms : Int64, capacity : Float64, refill_ms : Int64) : TakeResult
+  elapsed = (now_ms - bucket.stamp_ms).to_f
+  elapsed = 0.0 if elapsed < 0.0
+  tokens = bucket.tokens + elapsed / refill_ms.to_f
+  tokens = capacity if tokens > capacity
+  if tokens >= 1.0
+    after = Bucket.new(tokens - 1.0, now_ms, bucket.inflight)
+    return TakeResult.new(true, after.tokens, 0, after)
+  end
+  wait_ms = ((1.0 - tokens) * refill_ms.to_f).ceil.to_i64
+  seconds = ((wait_ms + 999) // 1000).to_i32
+  seconds = 1 if seconds < 1
+  TakeResult.new(false, tokens, seconds, Bucket.new(tokens, now_ms, bucket.inflight))
+end
+
+# Tokens in the bucket at `now_ms`, refilled and capped, without taking one.
+pub def tokens_at(bucket : Bucket, now_ms : Int64, capacity : Float64, refill_ms : Int64) : Float64
+  elapsed = (now_ms - bucket.stamp_ms).to_f
+  elapsed = 0.0 if elapsed < 0.0
+  tokens = bucket.tokens + elapsed / refill_ms.to_f
+  tokens > capacity ? capacity : tokens
+end
+
+# Whole seconds for `tokens` more tokens at one per `refill_ms`, at least one.
+pub def seconds_for(tokens : Float64, refill_ms : Int64) : Int32
+  wait_ms = (tokens * refill_ms.to_f).ceil.to_i64
+  seconds = ((wait_ms + 999) // 1000).to_i32
+  seconds < 1 ? 1 : seconds
+end
+
+# The UTC day a time falls in, counted from the epoch.
+pub def utc_day(now_ms : Int64) : Int64
+  now_ms // 86_400_000_i64
+end
+
+# Whole seconds from now until the next UTC midnight, at least one.
+pub def seconds_to_midnight(now_ms : Int64) : Int32
+  remaining = (utc_day(now_ms) + 1) * 86_400_000_i64 - now_ms
+  seconds = ((remaining + 999) // 1000).to_i32
+  seconds < 1 ? 1 : seconds
+end
+
+# Whether `address` lies inside `cidr` ("198.51.100.0/24" or "2001:db8::/32").
+# A malformed entry matches nothing, so a typo cannot block everyone.
+pub def cidr_contains?(cidr : String, address : String) : Bool
+  parts = cidr.split('/')
+  return false unless parts.size == 2
+  prefix = parts[1].to_i?
+  return false if prefix.nil?
+  network = parts[0]
+  v4 = ipv4_bits(network)
+  if v4
+    a = ipv4_bits(address)
+    return false if a.nil? || prefix < 0 || prefix > 32
+    return bits_equal?(v4, a, 32, prefix.to_i)
+  end
+  n6 = ipv6_hextets(network)
+  a6 = ipv6_hextets(address)
+  return false if n6.nil? || a6.nil? || prefix < 0 || prefix > 128
+  bits_equal6?(n6, a6, prefix.to_i)
+end
+
+def ipv4_bits(address : String) : Int64?
+  octets = address.split('.')
+  return nil unless octets.size == 4
+  value = 0_i64
+  octets.each do |octet|
+    n = octet.to_i?
+    return nil if n.nil? || n < 0 || n > 255
+    value = value * 256 + n.to_i64
+  end
+  value
+end
+
+def bits_equal?(a : Int64, b : Int64, width : Int32, prefix : Int32) : Bool
+  return true if prefix == 0
+  shift = width - prefix
+  (a >> shift) == (b >> shift)
+end
+
+def bits_equal6?(a : Array(Int32), b : Array(Int32), prefix : Int32) : Bool
+  i = 0
+  while i < 8
+    remaining = prefix - i * 16
+    return true if remaining <= 0
+    if remaining >= 16
+      return false if a[i] != b[i]
+    else
+      shift = 16 - remaining
+      return false if (a[i] >> shift) != (b[i] >> shift)
+    end
+    i += 1
+  end
+  true
+end

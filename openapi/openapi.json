@@ -1,0 +1,330 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "iyi try API",
+    "version": "1.0.0",
+    "summary": "Compile and run iyi programs in a sandbox, and explain their errors.",
+    "description": "A deterministic JSON API. No CAPTCHA, no accounts, no keys. Every error is an RFC 9457 problem with a type URL that resolves to a page on this site. The per-client limits are fairness only: the cost bound is the operator's sandbox instance cap and the daily budget. The daily budget is best effort and resets on a restart of the front.",
+    "license": { "name": "Apache-2.0", "identifier": "Apache-2.0" }
+  },
+  "servers": [{ "url": "__PUBLIC_BASE_URL__" }],
+  "tags": [
+    { "name": "discovery", "description": "What this API offers." },
+    { "name": "run", "description": "Compile, run, check, format and explain programs." },
+    { "name": "results", "description": "Results recorded in memory for 24 hours." },
+    { "name": "examples", "description": "Recorded examples." }
+  ],
+  "paths": {
+    "/api/v1": {
+      "get": {
+        "tags": ["discovery"],
+        "operationId": "index",
+        "summary": "Index of the endpoints, limits and documents.",
+        "responses": {
+          "200": { "description": "The index.", "content": { "application/json": { "schema": { "type": "object" } } } }
+        }
+      }
+    },
+    "/api/v1/versions": {
+      "get": {
+        "tags": ["discovery"],
+        "operationId": "versions",
+        "summary": "The compiler versions offered.",
+        "responses": {
+          "200": {
+            "description": "The versions.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Versions" } } }
+          }
+        }
+      }
+    },
+    "/api/v1/limits": {
+      "get": {
+        "tags": ["discovery"],
+        "operationId": "limits",
+        "summary": "Per-run, per-client and global limits, the caller's bucket, and the address it was read from.",
+        "responses": {
+          "200": {
+            "description": "The limits.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Limits" } } }
+          }
+        }
+      }
+    },
+    "/api/v1/examples": {
+      "get": {
+        "tags": ["examples"],
+        "operationId": "listExamples",
+        "summary": "The examples with their recorded output.",
+        "responses": {
+          "200": { "description": "The examples.", "content": { "application/json": { "schema": { "type": "object" } } } }
+        }
+      }
+    },
+    "/api/v1/examples/{slug}": {
+      "get": {
+        "tags": ["examples"],
+        "operationId": "getExample",
+        "summary": "One example: its source and recorded output.",
+        "parameters": [
+          { "name": "slug", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" } }
+        ],
+        "responses": {
+          "200": { "description": "The example.", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "404": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/api/v1/run": {
+      "post": {
+        "tags": ["run"],
+        "operationId": "run",
+        "summary": "Compile and run a program.",
+        "requestBody": { "$ref": "#/components/requestBodies/RunRequest" },
+        "responses": {
+          "200": { "$ref": "#/components/responses/RunResult" },
+          "400": { "$ref": "#/components/responses/Problem" },
+          "413": { "$ref": "#/components/responses/Problem" },
+          "415": { "$ref": "#/components/responses/Problem" },
+          "422": { "$ref": "#/components/responses/Problem" },
+          "429": { "$ref": "#/components/responses/Problem" },
+          "502": { "$ref": "#/components/responses/Problem" },
+          "503": { "$ref": "#/components/responses/Problem" },
+          "504": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/api/v1/check": {
+      "post": {
+        "tags": ["run"],
+        "operationId": "check",
+        "summary": "Type-check a program without running it.",
+        "requestBody": { "$ref": "#/components/requestBodies/RunRequest" },
+        "responses": {
+          "200": { "$ref": "#/components/responses/RunResult" },
+          "400": { "$ref": "#/components/responses/Problem" },
+          "413": { "$ref": "#/components/responses/Problem" },
+          "415": { "$ref": "#/components/responses/Problem" },
+          "429": { "$ref": "#/components/responses/Problem" },
+          "503": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/api/v1/format": {
+      "post": {
+        "tags": ["run"],
+        "operationId": "format",
+        "summary": "Format a program with the compiler's formatter.",
+        "requestBody": { "$ref": "#/components/requestBodies/RunRequest" },
+        "responses": {
+          "200": { "$ref": "#/components/responses/RunResult" },
+          "400": { "$ref": "#/components/responses/Problem" },
+          "413": { "$ref": "#/components/responses/Problem" },
+          "415": { "$ref": "#/components/responses/Problem" },
+          "429": { "$ref": "#/components/responses/Problem" },
+          "503": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/api/v1/explain": {
+      "post": {
+        "tags": ["run"],
+        "operationId": "explain",
+        "summary": "Check a program and explain each diagnostic from the release's SPEC.",
+        "description": "Deterministic: the diagnostics come from the compiler, the SPEC sections from the release's own SPEC.md, and the fixed source from the compiler's suggested edit. No language model is involved.",
+        "requestBody": { "$ref": "#/components/requestBodies/RunRequest" },
+        "responses": {
+          "200": { "$ref": "#/components/responses/RunResult" },
+          "400": { "$ref": "#/components/responses/Problem" },
+          "413": { "$ref": "#/components/responses/Problem" },
+          "415": { "$ref": "#/components/responses/Problem" },
+          "429": { "$ref": "#/components/responses/Problem" },
+          "503": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/api/v1/runs/{id}": {
+      "get": {
+        "tags": ["results"],
+        "operationId": "getRun",
+        "summary": "A recorded result by its id, for 24 hours after it ran.",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^r_[a-z2-7]{26}$" } }
+        ],
+        "responses": {
+          "200": { "$ref": "#/components/responses/RunResult" },
+          "404": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "tags": ["discovery"],
+        "operationId": "health",
+        "summary": "Liveness of the front.",
+        "responses": {
+          "200": { "description": "The front is up.", "content": { "application/json": { "schema": { "type": "object" } } } }
+        }
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "tags": ["discovery"],
+        "operationId": "openapi",
+        "summary": "This document.",
+        "responses": {
+          "200": { "description": "OpenAPI 3.1.", "content": { "application/json": { "schema": { "type": "object" } } } }
+        }
+      }
+    }
+  },
+  "components": {
+    "requestBodies": {
+      "RunRequest": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/RunRequest" }
+          }
+        }
+      }
+    },
+    "responses": {
+      "RunResult": {
+        "description": "A run, check, format or explain answer.",
+        "headers": {
+          "RateLimit-Limit": { "schema": { "type": "integer" } },
+          "RateLimit-Remaining": { "schema": { "type": "integer" } },
+          "RateLimit-Reset": { "schema": { "type": "integer" } }
+        },
+        "content": {
+          "application/json": { "schema": { "$ref": "#/components/schemas/RunResult" } }
+        }
+      },
+      "Problem": {
+        "description": "An RFC 9457 problem.",
+        "headers": {
+          "Retry-After": { "schema": { "type": "integer" } }
+        },
+        "content": {
+          "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+        }
+      }
+    },
+    "schemas": {
+      "RunRequest": {
+        "type": "object",
+        "required": ["source"],
+        "additionalProperties": true,
+        "properties": {
+          "source": { "type": "string", "maxLength": 65536, "description": "The program. Compiled as main.iyi." },
+          "stdin": { "type": "string", "maxLength": 65536, "description": "Bytes the program reads from standard input." },
+          "version": { "type": "string", "enum": ["0.22.0"], "description": "The compiler version. Defaults to the one offered first." },
+          "fresh": { "type": "boolean", "description": "Run again instead of answering from memory." },
+          "expect": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "stdout": { "type": "string" },
+              "exit_code": { "type": "integer" }
+            }
+          }
+        }
+      },
+      "Diagnostic": {
+        "type": "object",
+        "properties": {
+          "file": { "type": "string", "const": "main.iyi" },
+          "line": { "type": "integer" },
+          "column": { "type": "integer" },
+          "size": { "type": "integer" },
+          "message": { "type": "string" },
+          "spec": { "type": ["array", "null"], "items": { "type": "string" } }
+        }
+      },
+      "RunResult": {
+        "type": "object",
+        "required": ["id", "version", "mode", "phase", "cached", "ran_at", "limits"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^r_[a-z2-7]{26}$" },
+          "version": { "type": "string" },
+          "mode": { "type": "string", "enum": ["run", "check", "format", "explain"] },
+          "phase": { "type": ["string", "null"], "enum": ["compile", "run", "format", null] },
+          "exit_code": { "type": ["integer", "null"] },
+          "signal": { "type": ["string", "null"] },
+          "timed_out": { "type": "boolean" },
+          "stdout": { "type": "string" },
+          "stderr": { "type": "string" },
+          "stdout_truncated": { "type": "boolean" },
+          "stderr_truncated": { "type": "boolean" },
+          "diagnostics": { "type": ["array", "null"], "items": { "type": "object" } },
+          "formatted": { "type": ["string", "null"] },
+          "check": {
+            "type": ["object", "null"],
+            "properties": {
+              "passed": { "type": "boolean" },
+              "stdout_matches": { "type": ["boolean", "null"] },
+              "exit_code_matches": { "type": ["boolean", "null"] }
+            }
+          },
+          "duration_ms": {
+            "type": "object",
+            "properties": {
+              "compile": { "type": "integer" },
+              "run": { "type": "integer" },
+              "total": { "type": "integer" }
+            }
+          },
+          "cached": { "type": "boolean" },
+          "ran_at": { "type": "string", "format": "date-time" },
+          "limits": {
+            "type": "object",
+            "properties": {
+              "wall_ms": { "type": "integer" },
+              "output_bytes": { "type": "integer" }
+            }
+          },
+          "clean": { "type": "boolean", "description": "Present on explain only." }
+        }
+      },
+      "Problem": {
+        "type": "object",
+        "required": ["type", "title", "status", "detail"],
+        "properties": {
+          "type": { "type": "string", "format": "uri" },
+          "title": { "type": "string" },
+          "status": { "type": "integer" },
+          "detail": { "type": "string" },
+          "retry_after": { "type": "integer" }
+        }
+      },
+      "Versions": {
+        "type": "object",
+        "required": ["versions"],
+        "properties": {
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "version": { "type": "string" },
+                "default": { "type": "boolean" },
+                "compiler": { "type": "string" },
+                "target": { "type": "string" }
+              }
+            }
+          }
+        }
+      },
+      "Limits": {
+        "type": "object",
+        "properties": {
+          "per_run": { "type": "object" },
+          "per_client": { "type": "object" },
+          "global": { "type": "object" },
+          "client": { "type": "object" }
+        }
+      }
+    }
+  }
+}

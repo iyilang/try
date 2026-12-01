@@ -1,0 +1,80 @@
+module src/governor_test
+
+import src/governor::{Governor}
+import src/cache::{Cache, Recorded}
+import src/limits::{client_address}
+
+NOW = 1_000_000_000_000_i64
+DAY = 86_400_000_i64
+
+# One client holds one run in flight: a second admission before the first
+# finishes is "concurrent", and finishing frees the slot (C-E 429).
+g = Governor.new(2, 8, 100_i64, 36_000_000_i64)
+first = g.admit_run("192.0.2.9", NOW)
+assert first.allowed
+second = g.admit_run("192.0.2.9", NOW)
+assert second.concurrent
+assert !second.allowed
+g.finish_run("192.0.2.9")
+assert g.admit_run("192.0.2.9", NOW).allowed
+# Another client is not held by this one's flight.
+assert g.admit_run("192.0.2.10", NOW).allowed
+
+# Ten tokens a client; the eleventh is refused with its wait, and a second
+# later the peek reads a little refill without spending it.
+h = Governor.new(2, 8, 100_i64, 36_000_000_i64)
+n = 0
+while n < 10
+  got = h.admit_run("198.51.100.1", NOW)
+  assert got.allowed
+  h.finish_run("198.51.100.1")
+  n += 1
+end
+refused = h.admit_run("198.51.100.1", NOW)
+assert !refused.allowed
+assert !refused.concurrent
+assert refused.retry_after == 6
+h.finish_run("198.51.100.1")
+# Peeking reads the bucket and spends nothing: twice in a row, same answer.
+assert h.peek_run("198.51.100.1", NOW).remaining == h.peek_run("198.51.100.1", NOW).remaining
+assert h.peek_run("198.51.100.1", NOW + 6000_i64).remaining >= 1.0
+
+# Slots: two run at once; a third waits in the queue and, with no slot free
+# for its whole wait, is refused.
+slots = Governor.new(1, 1, 100_i64, 36_000_000_i64)
+assert slots.acquire_slot(0_i64)
+assert !slots.acquire_slot(120_i64)
+slots.release_slot
+assert slots.acquire_slot(0_i64)
+slots.release_slot
+
+# The daily budget: spent is refused with the seconds to midnight UTC, and
+# the next UTC day starts it again.
+budget = Governor.new(1, 1, 0_i64, 1000_i64)
+assert budget.budget_room(NOW).allowed
+budget.charge_budget(NOW, 1000_i64)
+spent = budget.budget_room(NOW)
+assert !spent.allowed
+assert spent.retry_after > 0
+assert spent.retry_after <= 86400
+assert budget.budget_room(NOW + DAY).allowed
+assert budget.budget_used_ms(NOW + DAY) == 0_i64
+
+# The cache: a run is kept for 24 hours and then gone.
+cache = Cache.new
+recorded = Recorded.new("0.22.0", "run", "run", 0, nil, false, "hi\n", "", false, false, nil, nil, 10_i64, 2_i64, "iyi 0.22.0", NOW)
+assert cache.put("r_aaaaaaaaaaaaaaaaaaaaaaaaaa", recorded, NOW)
+assert cache.get("r_aaaaaaaaaaaaaaaaaaaaaaaaaa", NOW).is_a?(Recorded)
+assert cache.get("r_aaaaaaaaaaaaaaaaaaaaaaaaaa", NOW + DAY).nil?
+assert cache.get("r_bbbbbbbbbbbbbbbbbbbbbbbbbb", NOW).nil?
+
+# The cache's 64 MiB cap: a run that would pass it is not stored, and the
+# expired ones make room first.
+big_text = "x" * 33554432
+heavy = Recorded.new("0.22.0", "run", "run", 0, nil, false, big_text, "", false, false, nil, nil, 1_i64, 1_i64, "iyi 0.22.0", NOW)
+assert cache.put("r_ccccccccccccccccccccccccc2", heavy, NOW)
+assert !cache.put("r_ddddddddddddddddddddddddd2", heavy, NOW)
+assert cache.put("r_ddddddddddddddddddddddddd2", heavy, NOW + DAY)
+
+# Client address: the single-client case the governor keys on.
+assert client_address("fastly-client-ip", "203.0.113.4", nil, 1) == "203.0.113.4"
