@@ -1,0 +1,3 @@
+hello|Hello, iyi|Print a line. The smallest program there is.
+collections|Collections|Build an array with a block, print it and sum it.
+structs|A struct with a method|Define a struct, give it a method and interpolate the result.

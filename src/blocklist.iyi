@@ -1,0 +1,33 @@
+module src/blocklist
+
+import web/iyi_web/store::{HashStore}
+import src/limits::{cidr_contains?}
+
+# The operator's blocklist: CIDR entries from BLOCKLIST, edited by an infra
+# change. Held in a store so the request path reads it shared and safely. A
+# malformed entry matches nothing (see cidr_contains?).
+pub class Blocklist
+  @entries : HashStore(String, Bool)
+
+  def initialize(text : String)
+    @entries = HashStore(String, Bool).new
+    text.split(',').each do |raw|
+      entry = raw.strip
+      remember(entry) unless entry.empty?
+    end
+  end
+
+  def remember(entry : String) : Nil
+    @entries.update { |entries| entries[entry] = true; nil }
+  end
+
+  def blocks?(address : String) : Bool
+    @entries.read do |entries|
+      hit = false
+      entries.keys.each do |cidr|
+        hit = true if cidr_contains?(cidr, address)
+      end
+      hit
+    end
+  end
+end

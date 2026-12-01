@@ -1,0 +1,73 @@
+module src/limits_test
+
+import src/limits::{Bucket, client_address, bucket_key, take_token, utc_day, seconds_to_midnight, cidr_contains?, ipv6_hextets}
+import src/problem::{Problem, problem_status, problem_codes}
+
+# Client address: the header Hosting sets, when it is trusted.
+assert client_address("fastly-client-ip", "192.0.2.7", nil, 1) == "192.0.2.7"
+assert client_address("fastly-client-ip", nil, "1.1.1.1", 1) == "unknown"
+assert client_address("fastly-client-ip", " 192.0.2.7 ", nil, 1) == "192.0.2.7"
+
+# Forwarded: counted from the right, so a forged leftmost entry is ignored.
+assert client_address("x-forwarded-for", nil, "6.6.6.6, 198.51.100.7, 203.0.113.9", 2) == "198.51.100.7"
+assert client_address("x-forwarded-for", nil, "198.51.100.7", 2) == "unknown"
+assert client_address("x-forwarded-for", nil, nil, 1) == "unknown"
+
+# IPv6 keys on the /64, so one customer's addresses share one bucket.
+assert bucket_key("2001:db8:1:2::9") == bucket_key("2001:db8:1:2:ffff::1")
+assert bucket_key("2001:db8:1:2::9") != bucket_key("2001:db8:1:3::9")
+assert bucket_key("192.0.2.7") == "192.0.2.7"
+assert ipv6_hextets("::1") == [0, 0, 0, 0, 0, 0, 0, 1]
+assert ipv6_hextets("2001:db8::") == [8193, 3512, 0, 0, 0, 0, 0, 0]
+assert ipv6_hextets("1:2:3:4:5:6:7:8:9").nil?
+assert ipv6_hextets("g::1").nil?
+
+# Token bucket: ten back to back, the eleventh refused with the wait.
+b = Bucket.new(10.0, 0_i64)
+i = 0
+while i < 10
+  r = take_token(b, 0_i64, 10.0, 6000_i64)
+  assert r.allowed
+  b = r.bucket
+  i += 1
+end
+refused = take_token(b, 0_i64, 10.0, 6000_i64)
+assert !refused.allowed
+assert refused.retry_after == 6
+# Six seconds later one token is back.
+assert take_token(refused.bucket, 6000_i64, 10.0, 6000_i64).allowed
+# A long idle time refills to capacity and no further.
+assert take_token(refused.bucket, 1_000_000_i64, 10.0, 6000_i64).remaining == 9.0
+
+# Daily budget: the UTC day turns at midnight.
+assert utc_day(0_i64) == 0_i64
+assert utc_day(86_399_999_i64) == 0_i64
+assert utc_day(86_400_000_i64) == 1_i64
+assert seconds_to_midnight(86_399_000_i64) == 1
+assert seconds_to_midnight(0_i64) == 86_400
+
+# Blocklist: IPv4 and IPv6 prefixes, and malformed entries match nothing.
+assert cidr_contains?("198.51.100.0/24", "198.51.100.200")
+assert !cidr_contains?("198.51.100.0/24", "198.51.101.1")
+assert cidr_contains?("2001:db8::/32", "2001:db8:ffff::1")
+assert !cidr_contains?("2001:db8::/32", "2001:db9::1")
+assert !cidr_contains?("198.51.100.0/33", "198.51.100.1")
+assert !cidr_contains?("not-a-cidr", "198.51.100.1")
+
+# Problems: every code has a status, and an unknown code is a 500.
+assert problem_status("source-too-large") == 413
+assert problem_status("rate-limited") == 429
+assert problem_status("runner-timeout") == 504
+assert problem_status("made-up-code") == 500
+assert problem_codes.size == 16
+p = Problem.new("busy", "the queue is full", 8)
+assert p.status == 503
+assert p.document("https://iyi-try.web.app").includes?("\"type\":\"https://iyi-try.web.app/problems/busy\"")
+assert p.document("https://iyi-try.web.app").includes?("\"retry_after\":8")
+
+# Identity: a value that is not a literal IP shares the fallback bucket, and
+# a zero hop count refuses the forwarded chain instead of reading its last entry.
+assert client_address("fastly-client-ip", "evil\"x", nil, 1) == "unknown"
+assert client_address("fastly-client-ip", "198.51.100.7:443", nil, 1) == "unknown"
+assert client_address("x-forwarded-for", nil, "203.0.113.9", 0) == "unknown"
+assert client_address("x-forwarded-for", nil, "1.2.3.4, not-an-ip", 1) == "unknown"

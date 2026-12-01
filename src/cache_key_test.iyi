@@ -1,0 +1,14 @@
+module src/cache_key_test
+
+import src/cache_key::{result_id, run_id?}
+
+id = result_id("0.22.0", "run", "puts 1\n", "", "192.0.2.1")
+assert id == result_id("0.22.0", "run", "puts 1\n", "", "192.0.2.1")
+assert id != result_id("0.22.0", "check", "puts 1\n", "", "192.0.2.1")
+assert id != result_id("0.22.0", "run", "puts 1\n", "input", "192.0.2.1")
+assert id != result_id("0.22.1", "run", "puts 1\n", "", "192.0.2.1")
+assert id != result_id("0.22.0", "run", "puts 2\n", "", "192.0.2.1")
+# Scope: the same program from another client is a different result.
+assert id != result_id("0.22.0", "run", "puts 1\n", "", "192.0.2.2")
+assert run_id?(id)
+assert !run_id?("r_UPPER")

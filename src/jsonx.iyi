@@ -1,0 +1,54 @@
+module src/jsonx
+
+import std/json::{JSON, Any}
+
+# Typed reads of a parsed JSON object. Each answers the value when the key
+# is present with the right kind, and nil otherwise; a JSON null is nil too.
+
+pub def value_of(fields : Hash(String, Any), key : String) : Any?
+  fields[key]?
+end
+
+pub def str_of(fields : Hash(String, Any), key : String) : String?
+  value = fields[key]?
+  return nil if value.nil?
+  value.as_s?
+end
+
+pub def i32_of(fields : Hash(String, Any), key : String) : Int32?
+  value = fields[key]?
+  return nil if value.nil?
+  value.as_i?
+end
+
+pub def i64_of(fields : Hash(String, Any), key : String) : Int64?
+  value = fields[key]?
+  return nil if value.nil?
+  value.as_i64?
+end
+
+pub def bool_of(fields : Hash(String, Any), key : String) : Bool?
+  value = fields[key]?
+  return nil if value.nil?
+  value.as_bool?
+end
+
+pub def hash_of(fields : Hash(String, Any), key : String) : Hash(String, Any)?
+  value = fields[key]?
+  return nil if value.nil?
+  value.as_h?
+end
+
+pub def array_of(fields : Hash(String, Any), key : String) : Array(Any)?
+  value = fields[key]?
+  return nil if value.nil?
+  value.as_a?
+end
+
+# The JSON text of a present, non-null value, else nil.
+pub def text_of(fields : Hash(String, Any), key : String) : String?
+  value = fields[key]?
+  return nil if value.nil?
+  return nil if value.raw.nil?
+  value.to_json
+end

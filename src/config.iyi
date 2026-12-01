@@ -1,0 +1,72 @@
+module src/config
+
+import std/env::{ENV}
+
+# Configuration from the environment (spec C-I). Every value has a default
+# that is safe for local development; production sets them from infra. A
+# value that is set but malformed stops the program at startup, and never
+# silently falls back.
+#
+# Every field is a string, a number or a flag, so the whole value can be
+# shared across the request workers.
+pub class FrontConfig
+  getter base_url : String
+  getter runner_url : String
+  getter runner_auth : String
+  getter content_dir : String
+  getter spec_path : String
+  getter openapi_path : String
+  getter client_source : String
+  getter forwarded_hops : Int32
+  getter blocklist : String
+  getter daily_runner_ms : Int64
+  getter runner_slots : Int32
+  getter queue_limit : Int32
+  getter robots_noindex : Bool
+  getter guides_url : String
+
+  def initialize(@base_url : String, @runner_url : String, @runner_auth : String,
+                 @content_dir : String, @spec_path : String, @openapi_path : String,
+                 @client_source : String, @forwarded_hops : Int32, @blocklist : String,
+                 @daily_runner_ms : Int64, @runner_slots : Int32, @queue_limit : Int32,
+                 @robots_noindex : Bool, @guides_url : String)
+  end
+
+  def self.from_env : FrontConfig
+    runner_auth = text("RUNNER_AUTH", "metadata")
+    raise "RUNNER_AUTH must be metadata or none" unless runner_auth == "metadata" || runner_auth == "none"
+    source = text("CLIENT_IP_SOURCE", "fastly-client-ip")
+    raise "CLIENT_IP_SOURCE must be fastly-client-ip or x-forwarded-for" unless source == "fastly-client-ip" || source == "x-forwarded-for"
+    robots = text("ROBOTS_MODE", "noindex")
+    raise "ROBOTS_MODE must be noindex or index" unless robots == "noindex" || robots == "index"
+    FrontConfig.new(
+      text("PUBLIC_BASE_URL", "http://localhost:8080").rstrip('/'),
+      text("RUNNER_URL", ""),
+      runner_auth,
+      text("CONTENT_DIR", "content"),
+      text("SPEC_PATH", "/opt/iyi/share/iyi/SPEC.md"),
+      text("OPENAPI_PATH", "openapi/openapi.json"),
+      source,
+      number("XFF_HOPS", 1),
+      text("BLOCKLIST", ""),
+      number("DAILY_RUNNER_SECONDS", 36000).to_i64 * 1000_i64,
+      number("RUNNER_SLOTS", 2),
+      number("QUEUE_LIMIT", 8),
+      robots == "noindex",
+      text("GUIDES_URL", "").rstrip('/')
+    )
+  end
+
+  def self.text(name : String, default : String) : String
+    value = ENV[name]?
+    value.nil? || value.empty? ? default : value
+  end
+
+  def self.number(name : String, default : Int32) : Int32
+    value = ENV[name]?
+    return default if value.nil? || value.empty?
+    parsed = value.to_i?
+    raise name + " must be a whole number" if parsed.nil?
+    parsed.to_i32
+  end
+end

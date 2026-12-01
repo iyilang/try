@@ -1,0 +1,14 @@
+struct Point
+  getter x : Int32
+  getter y : Int32
+
+  def initialize(@x : Int32, @y : Int32)
+  end
+
+  def distance_squared : Int32
+    x * x + y * y
+  end
+end
+
+p = Point.new(3, 4)
+puts "distance squared: #{p.distance_squared}"

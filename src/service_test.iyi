@@ -1,0 +1,97 @@
+module src/service_test
+
+import std/time::{Time, Span}
+import src/problem::{Problem}
+import src/request::{parse_request, RunRequest}
+import src/cache::{Cache}
+import src/governor::{Governor}
+import src/runner::{RunnerFailure}
+import src/explain::{SpecIndex}
+import src/service::{Service, Answer}
+import src/doubles::{ScriptedRunner, MemorySink, ok_reply}
+
+SPEC_SAMPLE = "### III.13 Unsafe code: **BUILT**\n\nA module that handles raw memory says so.\n"
+BUDGET_MS = 36000000_i64
+
+def build(runner : ScriptedRunner, sink : MemorySink, budget : Int64) : Service
+  spec = SpecIndex.new("/nonexistent", "0.22.0")
+  spec.load(SPEC_SAMPLE, "0.22.0")
+  Service.new(Governor.new(2, 8, 8000_i64, budget), Cache.new, runner, spec, sink)
+end
+
+def request_for(body : String) : RunRequest
+  result = parse_request("application/json", body)
+  raise "fixture body must parse" if result.is_a?(Problem)
+  result.as(RunRequest)
+end
+
+# Failure is answered once. A runner failure is never retried (C-E).
+failing = ScriptedRunner.new(RunnerFailure.new("runner-failed", "boom"))
+svc = build(failing, MemorySink.new, BUDGET_MS)
+outcome = svc.perform("192.0.2.1", "run", request_for("{\"source\":\"puts 1\\n\"}"))
+assert outcome.is_a?(Problem)
+assert outcome.as(Problem).code == "runner-failed"
+assert failing.calls == 1
+
+# A run answers from cache the second time. Mode, stdin and version are all
+# part of the key, so changing any one of them runs the program again.
+runner = ScriptedRunner.new(ok_reply("2\n"))
+svc = build(runner, MemorySink.new, BUDGET_MS)
+first = svc.perform("192.0.2.2", "run", request_for("{\"source\":\"puts 1 + 1\\n\"}"))
+assert first.is_a?(Answer)
+assert !first.as(Answer).cached
+second = svc.perform("192.0.2.2", "run", request_for("{\"source\":\"puts 1 + 1\\n\"}"))
+assert second.as(Answer).cached
+assert runner.calls == 1
+svc.perform("192.0.2.2", "check", request_for("{\"source\":\"puts 1 + 1\\n\"}"))
+assert runner.calls == 2
+svc.perform("192.0.2.2", "run", request_for("{\"source\":\"puts 1 + 1\\n\",\"stdin\":\"x\"}"))
+assert runner.calls == 3
+svc.perform("192.0.2.2", "run", request_for("{\"source\":\"puts 1 + 1\\n\",\"fresh\":true}"))
+assert runner.calls == 4
+
+# Ten runs a client, then a refusal with its wait; a fresh client is not held.
+limited = build(ScriptedRunner.new(ok_reply("")), MemorySink.new, BUDGET_MS)
+n = 0
+while n < 10
+  got = limited.perform("192.0.2.3", "run", request_for("{\"source\":\"puts #{n}\\n\",\"fresh\":true}"))
+  assert got.is_a?(Answer)
+  n += 1
+end
+refused = limited.perform("192.0.2.3", "run", request_for("{\"source\":\"puts 99\\n\",\"fresh\":true}"))
+assert refused.is_a?(Problem)
+assert refused.as(Problem).code == "rate-limited"
+assert refused.as(Problem).status == 429
+assert (refused.as(Problem).retry_after || 0) > 0
+assert limited.perform("192.0.2.4", "run", request_for("{\"source\":\"puts 1\\n\",\"fresh\":true}")).is_a?(Answer)
+
+# An exhausted daily budget answers 503 without touching the runner.
+spent_runner = ScriptedRunner.new(ok_reply(""))
+spent = build(spent_runner, MemorySink.new, 0_i64)
+gone = spent.perform("192.0.2.5", "run", request_for("{\"source\":\"puts 1\\n\"}"))
+assert gone.as(Problem).code == "daily-budget-exhausted"
+assert gone.as(Problem).status == 503
+assert spent_runner.calls == 0
+
+# No slot and no queue: busy, and the runner is not reached.
+no_slot = Governor.new(0, 0, 0_i64, BUDGET_MS)
+assert !no_slot.acquire_slot(0_i64)
+
+# The deadline is measured on the monotonic clock: a request that started
+# 30 seconds ago has none left, so it never reaches the runner.
+late_runner = ScriptedRunner.new(ok_reply(""))
+late = build(late_runner, MemorySink.new, BUDGET_MS)
+assert late.remaining_ms(Time.monotonic - Span.seconds(30)) == 0_i64
+assert late.remaining_ms(Time.monotonic) > 20000_i64
+
+# A source that a log line would carry never reaches the log. The canary
+# goes in the source and in stdin; the sink must not hold it afterwards.
+sink = MemorySink.new
+canary_runner = ScriptedRunner.new(ok_reply("out"))
+logged = build(canary_runner, sink, BUDGET_MS)
+logged.perform("192.0.2.6", "run", request_for("{\"source\":\"puts \\\"CANARY-7f3a\\\"\\n\",\"stdin\":\"CANARY-7f3a\",\"fresh\":true}"))
+assert sink.all.size == 1
+sink.all.each do |line|
+  assert !line.includes?("CANARY-7f3a")
+  assert line.includes?("source_sha256_12")
+end
