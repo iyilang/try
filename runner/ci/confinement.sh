@@ -201,7 +201,7 @@ docker rm -f try-unsafe >/dev/null
 
 # --- mechanism layer: run() helpers at compile time, inside the image ------------
 mechanism() { # mechanism <mode> -> MECH lines on stdout
-  docker run --rm -v "$here/runner:/runner:ro" --entrypoint bash "$image" \
+  docker run --rm -v "$here:/runner:ro" --entrypoint bash "$image" \
     /runner/ci/mechanism-inner.sh "$1"
 }
 

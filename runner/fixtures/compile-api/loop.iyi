@@ -1,4 +1,6 @@
-# A compile-time loop that cannot finish in the wall clock. The compile must be
-# stopped at the limit: timed_out true, phase compile, no program produced.
-{% for i in (1..4000000000) %}{% end %}
+# A compile-time loop that cannot finish inside the wall clock. A macro for
+# over a range allocates the whole range and runs out of memory first, so this
+# uses a macro while that only counts. The compile must be stopped at the wall
+# clock: timed_out true, phase compile, no program produced.
+{% i = 0 %}{% while i < 4000000000 %}{% i = i + 1 %}{% end %}
 puts "never reached"
