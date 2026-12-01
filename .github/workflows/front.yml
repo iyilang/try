@@ -109,7 +109,7 @@ jobs:
           fi
       - name: Build R1's runner image
         if: steps.probe.outputs.present == 'true'
-        run: docker build -t try-runner:ci -f runner-src/runner/Dockerfile runner-src/runner
+        run: docker build -t try-runner:ci -f runner-src/runner/Dockerfile runner-src
       - name: Install iyi for the front
         if: steps.probe.outputs.present == 'true'
         run: |
