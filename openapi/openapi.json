@@ -8,6 +8,7 @@
     "license": { "name": "Apache-2.0", "identifier": "Apache-2.0" }
   },
   "servers": [{ "url": "__PUBLIC_BASE_URL__" }],
+  "security": [],
   "tags": [
     { "name": "discovery", "description": "What this API offers." },
     { "name": "run", "description": "Compile, run, check, format and explain programs." },

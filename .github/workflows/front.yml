@@ -22,8 +22,10 @@ jobs:
         run: |
           curl -fsSL https://raw.githubusercontent.com/iyilang/iyi/v${IYI_VERSION}/install.sh | IYI_PREFIX="$HOME/.iyi" sh
           echo "$HOME/.iyi/bin" >> "$GITHUB_PATH"
-      - name: Unit tests
-        run: iyi test src/limits_test.iyi src/cache_key_test.iyi src/service_test.iyi src/request_test.iyi src/governor_test.iyi src/content_test.iyi
+      - name: "Warm the module cache (one fetch before the tests)"
+        run: iyi build try.iyi -o /tmp/front-warm
+      - name: "Unit tests (serial: one module fetch at a time)"
+        run: iyi test -p 1 src/limits_test.iyi src/cache_key_test.iyi src/service_test.iyi src/request_test.iyi src/governor_test.iyi src/content_test.iyi
       - name: Build the front
         run: iyi build try.iyi -o front
       - name: Route parity between the index, the code list and OpenAPI
