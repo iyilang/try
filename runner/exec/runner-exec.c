@@ -103,6 +103,7 @@ struct request {
 
 static char compiler_line[256] = "unknown";
 static volatile sig_atomic_t ready = 0;
+static int log_requests = 1; /* off while the boot self-test runs */
 static int unsafe_mode = 0;
 
 static void fail(const char *what) {
@@ -620,15 +621,15 @@ static void execute(const struct request *q, FILE *out) {
                     is_whole_array(dsrc);
   int formatted_present = formatting && have_exit;
 
-  /* Operational log: sizes, phase, exit and timings. Never the source. */
-  fprintf(stderr,
-          "runner-exec: mode=%s phase=%s exit=%d signal=%s timed_out=%d "
-          "source_bytes=%zu compile_ms=%ld run_ms=%ld compile_rss_kib=%ld "
-          "run_rss_kib=%ld\n",
-          q->mode, phase, have_exit ? final->code : -1,
-          final->sig ? sig_name(final->sig) : "none", final->timed_out ? 1 : 0,
-          q->source_len, compile_ms, run_ms, c.max_rss_kib,
-          final == &r ? r.max_rss_kib : 0L);
+  if (log_requests)
+    fprintf(stderr,
+            "runner-exec: mode=%s phase=%s exit=%d signal=%s timed_out=%d "
+            "source_bytes=%zu compile_ms=%ld run_ms=%ld compile_rss_kib=%ld "
+            "run_rss_kib=%ld\n",
+            q->mode, phase, have_exit ? final->code : -1,
+            final->sig ? sig_name(final->sig) : "none",
+            final->timed_out ? 1 : 0, q->source_len, compile_ms, run_ms,
+            c.max_rss_kib, final == &r ? r.max_rss_kib : 0L);
   fputs("{\"phase\":", out);
   json_bytes(out, phase, strlen(phase));
   fputs(",\"exit_code\":", out);
@@ -762,7 +763,9 @@ static int selftest(void) {
   FILE *f = open_memstream(&mem, &memlen);
   if (!f)
     fail("open_memstream");
+  log_requests = 0;
   execute(&q, f);
+  log_requests = 1;
   fclose(f);
   int ok = contains(mem, "\"phase\":\"run\"") &&
            contains(mem, "\"exit_code\":0") &&
