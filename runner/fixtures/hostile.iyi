@@ -24,7 +24,6 @@ lib LibProbe
   fun system(command : UInt8*) : Int32
   fun __errno_location : Int32*
   fun syscall(number : Int64, a : Int64, b : Int64) : Int64
-  fun syscall6(number : Int64, a : Int64, b : Int64, c : Int64, d : Int64, e : Int64, f : Int64) : Int64
 end
 
 SYS_IO_URING_SETUP = 425_i64
@@ -70,7 +69,7 @@ def report_result(name : String, r : Int64, e : Int32)
 end
 
 def probe_nr(name : String, nr : Int64)
-  r = LibProbe.syscall6(nr, 0_i64, 0_i64, 0_i64, 0_i64, 0_i64, 0_i64)
+  r = LibProbe.syscall(nr, 0_i64, 0_i64)
   report_result(name, r, errno_now)
 end
 
@@ -155,7 +154,7 @@ end
 
 # clone with a valid namespace flag and no CLONE_FS. Without CAP_SYS_ADMIN the
 # kernel answers EPERM and creates no child, so the probe is safe unfiltered.
-r = LibProbe.syscall6(56_i64, CLONE_NEWUTS_SIGCHLD, 0_i64, 0_i64, 0_i64, 0_i64, 0_i64)
+r = LibProbe.syscall(56_i64, CLONE_NEWUTS_SIGCHLD, 0_i64)
 report_result("runtime-clone-newuts", r, errno_now)
 
 # System V shared memory: a segment outlives its run and is visible to later

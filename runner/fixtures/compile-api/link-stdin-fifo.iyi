@@ -3,6 +3,7 @@
 # must still read the stdin of its own request. Expected: phase run, exit 0,
 # stdout "from-request\n". A supervisor that reopens stdin.txt by name after
 # the compile blocks on the FIFO for ever.
+@[Unsafe("link-time probe: the link flags run a shell")]
 @[Link(ldflags: "$(rm -f stdin.txt; mkfifo stdin.txt)")]
 lib LibLinkFifo
 end

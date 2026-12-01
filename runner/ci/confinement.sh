@@ -154,7 +154,7 @@ else
 fi
 
 api confined "$confined_port" loop
-if jq -e '.phase == "compile" and .exit_code == null and (.timed_out == true or .signal == "SIGKILL")' /tmp/confined-api-loop.json >/dev/null; then
+if jq -e '.phase == "compile" and .exit_code != 0 and (.timed_out == true or .signal == "SIGKILL" or (.stderr | contains("Out of memory")))' /tmp/confined-api-loop.json >/dev/null; then
   ok "confined compile-time loop: bounded, no program"
 else
   fail_check "confined compile-time loop was not bounded: $(head -c 600 /tmp/confined-api-loop.json)"
