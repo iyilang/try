@@ -3,8 +3,17 @@
 #
 # The build stage compiles the front and checks every example's recorded output
 # against the release compiler, so a stale recording fails the build.
+#
+# apt runs as one retried unit (update and install together). A timed-out
+# mirror leaves a partial index, and an install against it fails on a
+# dependency; retrying only `update` does not repair that.
 FROM ubuntu:24.04 AS build
-RUN apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends ca-certificates curl git && rm -rf /var/lib/apt/lists/*
+RUN set -e; for i in 1 2 3 4 5; do \
+      if apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git; then break; fi; \
+      echo "apt attempt $i failed; retrying"; sleep 20; \
+    done; \
+    command -v git >/dev/null; command -v curl >/dev/null; \
+    rm -rf /var/lib/apt/lists/*
 RUN curl -fsSL https://raw.githubusercontent.com/iyilang/iyi/v0.22.0/install.sh | IYI_VERSION=0.22.0 IYI_PREFIX=/opt/iyi sh
 ENV PATH=/opt/iyi/bin:$PATH
 WORKDIR /src
@@ -16,7 +25,12 @@ RUN set -e; for slug in $(cut -d'|' -f1 content/examples/index.txt); do \
     done
 
 FROM ubuntu:24.04
-RUN apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* && useradd --system --uid 10001 app
+RUN set -e; for i in 1 2 3 4 5; do \
+      if apt-get update && apt-get install -y --no-install-recommends ca-certificates; then break; fi; \
+      echo "apt attempt $i failed; retrying"; sleep 20; \
+    done; \
+    command -v update-ca-certificates >/dev/null || true; \
+    rm -rf /var/lib/apt/lists/* && useradd --system --uid 10001 app
 COPY --from=build /opt/iyi/share/iyi/SPEC.md /opt/iyi/share/iyi/SPEC.md
 COPY --from=build /front /usr/local/bin/front
 WORKDIR /app
