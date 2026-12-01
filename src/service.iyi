@@ -83,9 +83,9 @@ pub class Service
       log_outcome(mode, request.source, "rate-limited", nil, 0_i64, false, verdict.retry_after)
       return Problem.new("rate-limited", "this client has used its runs for now; the next one is in about " + verdict.retry_after.to_s + " seconds", verdict.retry_after)
     end
-    answer = run_admitted(mode, request, started, now)
-    @governor.finish_run(address)
-    answer
+    # Released however this returns, including by a panic in run_admitted.
+    defer @governor.finish_run(address)
+    run_admitted(mode, request, started, now)
   end
 
   # Explain runs the check path, so its answers share the check cache.

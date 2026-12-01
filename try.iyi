@@ -306,6 +306,14 @@ def post_only_path?(raw : String) : Bool
   ["/api/v1/run", "/api/v1/check", "/api/v1/format", "/api/v1/explain"].includes?(raw)
 end
 
+APP_JS = File.read("web/app.js")
+
+get "/assets/app.js" do |env|
+  env.response.content_type = "text/javascript; charset=utf-8"
+  env.response.headers["Cache-Control"] = "public, max-age=300, s-maxage=600"
+  APP_JS
+end
+
 get "/*path" do |env|
   raw = "/" + env.params.url["path"]
   if post_only_path?(raw)

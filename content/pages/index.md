@@ -2,9 +2,18 @@
 
 Type an iyi program, run it, and read the output. The program compiles and runs on the sandbox, with the same compiler as the release.
 
+<form id="try">
+<label for="source">Program</label>
+<textarea id="source" rows="12" cols="80">puts "hello, iyi"
+</textarea>
+<button type="button" id="run" aria-keyshortcuts="Control+Enter Meta+Enter">Run</button>
+</form>
+<p id="status" role="status" aria-live="polite"></p>
+<pre id="out" tabindex="0" aria-label="Output"></pre>
+
 ## Run from the browser
 
-Open the editor, write a program, and press Run or Ctrl+Enter. Output, the exit code, the duration and any compiler diagnostics appear below it.
+Write a program in the editor and press Run, or Ctrl+Enter (Cmd+Enter on a Mac). Output, the exit code and the duration appear below it.
 
 ## Run from the command line
 

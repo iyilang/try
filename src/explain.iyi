@@ -100,6 +100,7 @@ pub def apply_edit(source : String, line : Int32, column : Int32, size : Int32, 
     offset += 1 if offset < bytes.size
     current += 1
   end
+  return source if current < line
   start = offset + column - 1
   return source if start > bytes.size
   finish = start + size
