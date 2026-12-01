@@ -1,0 +1,52 @@
+// Agent smoke: the sitemap, every page's Markdown twin, llms.txt links, and the
+// problem types all resolve. CI-only (Node is never in an image). It reads the
+// front and never posts a program, so it runs no code.
+const base = process.argv[2];
+if (!base) {
+  console.error("usage: node tools/agent-smoke.mjs BASE_URL");
+  process.exit(2);
+}
+
+let failures = 0;
+const fail = (msg) => { failures += 1; console.error("FAIL " + msg); };
+
+async function get(url, accept) {
+  const res = await fetch(url, accept ? { headers: { Accept: accept } } : {});
+  return { status: res.status, type: res.headers.get("content-type") || "", body: await res.text() };
+}
+
+const sitemap = (await get(base + "/sitemap.xml")).body;
+const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1].replace(base, ""));
+if (locs.length === 0) fail("sitemap lists no pages");
+
+for (const path of locs) {
+  const negotiated = await get(base + path, "text/markdown");
+  const twin = await get(base + (path === "/" ? "/index.md" : path + ".md"));
+  if (twin.status !== 200) fail(`twin of ${path} answers ${twin.status}`);
+  if (!twin.type.startsWith("text/markdown")) fail(`twin of ${path} is ${twin.type}`);
+  if (negotiated.body !== twin.body) fail(`negotiated Markdown of ${path} differs from its .md twin`);
+}
+
+const llms = (await get(base + "/llms.txt")).body;
+const links = [...llms.matchAll(/\]\((https?:\/\/[^)]+)\)/g)].map((m) => m[1]);
+for (const link of links) {
+  if (!link.startsWith(base)) continue; // other origins are checked by their own smoke
+  const res = await get(link);
+  if (res.status !== 200) fail(`llms.txt link ${link} answers ${res.status}`);
+}
+
+const problemTypes = new Set();
+for (const path of locs.filter((p) => p.startsWith("/problems/"))) problemTypes.add(path);
+for (const path of problemTypes) {
+  const res = await get(base + path);
+  if (res.status !== 200) fail(`problem type page ${path} answers ${res.status}`);
+}
+
+const refused = await get(base + "/api/v1/run", null);
+if (refused.status !== 405) fail(`GET /api/v1/run answers ${refused.status}, expected 405`);
+const type = JSON.parse(refused.body).type;
+const typePage = await get(type + ".md");
+if (typePage.status !== 200) fail(`problem type ${type} answers ${typePage.status}`);
+
+console.log(`agent smoke: ${locs.length} pages, ${links.length} llms.txt links, ${failures} failures`);
+process.exit(failures === 0 ? 0 : 1);

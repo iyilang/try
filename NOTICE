@@ -1,0 +1,6 @@
+try
+Copyright iyilang contributors.
+
+This product uses iyi (https://github.com/iyilang/iyi), Apache-2.0, including its
+SPEC.md and the 0.22.0 release, and the libraries iyi-web (https://github.com/sdogruyol/iyi-web,
+MIT) and markd (https://github.com/jwaldrip/markd).

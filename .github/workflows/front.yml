@@ -1,0 +1,82 @@
+name: front
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Stoop is not yet pinned for this repository (no verified release recorded
+# here), so the steps below use the plain pinned iyi installer, as modproxy
+# does. Wrapping them in stoop is a follow-up and is stated in the PR body.
+
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      IYI_VERSION: 0.22.0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install iyi
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/iyilang/iyi/v${IYI_VERSION}/install.sh | IYI_PREFIX="$HOME/.iyi" sh
+          echo "$HOME/.iyi/bin" >> "$GITHUB_PATH"
+      - name: Unit tests
+        run: iyi test src/limits_test.iyi src/cache_key_test.iyi src/service_test.iyi src/request_test.iyi src/governor_test.iyi src/content_test.iyi
+      - name: Build the front
+        run: iyi build try.iyi -o front
+      - name: Route parity between the index, the code list and OpenAPI
+        run: bash tools/route-parity.sh
+
+  openapi:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint the OpenAPI document
+        run: npx --yes @redocly/cli@latest lint --format=stylish openapi/openapi.json
+
+  image:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the front image (compiles, and checks every example's recorded output)
+        run: docker build -t try-front:ci .
+      - name: The image runs as uid 10001 and has no runner code in it
+        run: |
+          docker run --rm --entrypoint sh try-front:ci -c 'test "$(id -u)" = 10001'
+          docker run --rm --entrypoint sh try-front:ci -c 'test ! -e /usr/local/bin/local_runner && test ! -d /app/tools'
+
+  agent-smoke:
+    runs-on: ubuntu-24.04
+    needs: [unit]
+    permissions:
+      contents: read
+    env:
+      IYI_VERSION: 0.22.0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install iyi
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/iyilang/iyi/v${IYI_VERSION}/install.sh | IYI_PREFIX="$HOME/.iyi" sh
+          echo "$HOME/.iyi/bin" >> "$GITHUB_PATH"
+      - name: Build and start the front (no runner: only read surfaces and refusals are exercised)
+        run: |
+          iyi build try.iyi -o front
+          PORT=18431 PUBLIC_BASE_URL=http://127.0.0.1:18431 RUNNER_AUTH=none RUNNER_URL=http://127.0.0.1:9 SPEC_PATH=$HOME/.iyi/share/iyi/SPEC.md ./front > front.log 2>&1 &
+          for i in $(seq 30); do curl -sf http://127.0.0.1:18431/health && break; sleep 1; done
+      - name: Agent smoke over the sitemap, llms.txt and problem types
+        run: node tools/agent-smoke.mjs http://127.0.0.1:18431
+      - name: Refusals never reach the runner
+        run: |
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18431/api/v1/run -H 'Content-Type: text/plain' --data 'puts 1')" = 415
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18431/api/v1/run -H 'Content-Type: application/json' -d '{"source":')" = 400
+      - name: Front log never contains the source
+        run: '! grep -q "CANARY-7f3a" front.log'
