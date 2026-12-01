@@ -7,10 +7,15 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl gcc libc6-dev \
  && rm -rf /var/lib/apt/lists/*
 
-# The installer verifies the release's sha256 before installing.
 ARG IYI_VERSION=0.22.0
-RUN curl -fsSL https://raw.githubusercontent.com/iyilang/iyi/v${IYI_VERSION}/install.sh \
-      | IYI_VERSION=${IYI_VERSION} IYI_PREFIX=/opt/iyi sh
+# The release tarball, checked against its sha256 pinned here (the value in the
+# release's SHA256SUMS, measured on 2026-12-01). The installer fetched SHA256SUMS
+# from the same release at build time and failed when that fetch failed.
+ARG IYI_LINUX_SHA256=a6e5710e276b2b63b93591e1a6c6012d6df2a091898fc34ff3fdb99bb13d2038
+RUN curl -fsSL --retry 5 -o /tmp/iyi.tgz \
+      https://github.com/iyilang/iyi/releases/download/v${IYI_VERSION}/iyi-${IYI_VERSION}-linux-x86_64.tar.gz \
+ && echo "${IYI_LINUX_SHA256}  /tmp/iyi.tgz" | sha256sum -c - \
+ && mkdir -p /opt/iyi && tar -xzf /tmp/iyi.tgz -C /opt/iyi && rm /tmp/iyi.tgz
 
 # Programs compile and run without the Crystal standard library and the daemon
 # (measured on Linux x86_64 in ci/toolchain-probe.sh). Both are deleted.
