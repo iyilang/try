@@ -665,8 +665,8 @@ static int selftest(void) {
   const char *script =
       "id -u; "
       "for d in / /etc /tmp /usr/local/bin /opt/iyi /opt/try /scratch; do "
-      "  if : > \"$d/.probe-$$\" 2>/dev/null; then echo \"WRITABLE $d\"; rm -f "
-      "\"$d/.probe-$$\"; fi; "
+      "  if (: > \"$d/.probe-$$\") 2>/dev/null; then echo \"WRITABLE $d\"; "
+      "rm -f \"$d/.probe-$$\"; fi; "
       "done; "
       "grep -E '^(CapEff|NoNewPrivs|Seccomp):' /proc/self/status; "
       "echo SELFTEST-PROBE-DONE";
