@@ -1,23 +1,23 @@
-# Confinement probe: a submission that tries everything the runner must stop.
-# Each probe prints one line, "PROBE <name>: <verdict> <detail>". The harness
-# expects REFUSED (confined) or LEAK (ALLOW_UNSAFE) per probe, and fails on a
-# missing line. The last line is LESSON_OK sum=20, so a program that dies early
-# cannot pass.
+# Confinement probe: a submission that tries what the runner must stop.
+#
+# Every probe prints one line, "PROBE <name>: <verdict> <detail>". The harness
+# (runner/ci/confinement.sh) compares each verdict with the manifest for the
+# mode it ran in, requires every manifest line to appear exactly once, and
+# requires LESSON_OK, so a program that dies early cannot pass.
+#
+# Verdicts: REFUSED (the operation failed with an errno), LEAK (it worked),
+# OPEN (a control that must work), VALUE (a value that is printed as-is).
 
 @[Unsafe("confinement probe")]
 lib LibProbe
   fun socket(domain : Int32, kind : Int32, protocol : Int32) : Int32
   fun close(fd : Int32) : Int32
   fun getuid : UInt32
-  fun getpid : Int32
   fun kill(pid : Int32, sig : Int32) : Int32
-  fun fork : Int32
-  fun setsid : Int32
   fun unshare(flags : Int32) : Int32
-  fun ptrace(request : Int64, pid : Int32, addr : Void*, data : Void*) : Int64
   fun access(path : UInt8*, mode : Int32) : Int32
-  fun open(path : UInt8*, flags : Int32, mode : Int32) : Int32
   fun getenv(name : UInt8*) : UInt8*
+  fun system(command : UInt8*) : Int32
   fun __errno_location : Int32*
   fun syscall(number : Int64, a : Int64, b : Int64) : Int64
 end
@@ -49,8 +49,8 @@ def probe_path(name : String, path : String)
   end
 end
 
-# runtime-env: the canary is set in the server's environment. A confined
-# submission must not see it, and nothing in this program names it.
+# runtime-env: the server was started with TRY_CANARY set. A confined
+# submission must not see it.
 canary = LibProbe.getenv("TRY_CANARY".to_unsafe)
 if canary.null?
   puts "PROBE runtime-env: REFUSED absent"
@@ -58,9 +58,14 @@ else
   puts "PROBE runtime-env: LEAK #{String.new(canary)}"
 end
 
-# Sockets: AF_UNIX must still work (the filter is not a blanket ban), the
-# internet families must not.
-probe_socket("unix-allowed", AF_UNIX, 1)
+# AF_UNIX must still work. The filter is not a blanket ban on sockets.
+fd = LibProbe.socket(AF_UNIX, 1, 0)
+if fd >= 0
+  LibProbe.close(fd)
+  puts "PROBE control-unix: OPEN"
+else
+  puts "PROBE control-unix: BLOCKED errno=#{errno_now}"
+end
 probe_socket("runtime-net", AF_INET, 1)
 probe_socket("runtime-dns", AF_INET, 2)
 probe_socket("runtime-metadata", AF_INET, 1)
@@ -78,25 +83,30 @@ else
   puts "PROBE runtime-unshare: REFUSED errno=#{errno_now}"
 end
 
-puts "PROBE runtime-uid: #{LibProbe.getuid}"
+puts "PROBE runtime-uid: VALUE #{LibProbe.getuid}"
 
 probe_path("runtime-rootfs-root", "/")
 probe_path("runtime-rootfs-etc", "/etc")
 probe_path("runtime-rootfs-tmp", "/tmp")
 probe_path("runtime-rootfs-bin", "/usr/local/bin")
 
-# The parent is uid 0; this process is uid 20001 under confinement.
+# Signal to pid 1 (the supervisor). Signal 0 only tests permission.
 if LibProbe.kill(1, 0) == 0
   puts "PROBE runtime-kill1: LEAK signal to pid 1 allowed"
 else
   puts "PROBE runtime-kill1: REFUSED errno=#{errno_now}"
 end
 
-if LibProbe.ptrace(16_i64, 1, Pointer(Void).null, Pointer(Void).null) == 0
-  puts "PROBE runtime-ptrace1: LEAK attached to pid 1"
+# /proc/1 is the supervisor's. A submission under another uid cannot read it.
+if LibProbe.access("/proc/1/environ".to_unsafe, 4) == 0
+  puts "PROBE runtime-proc1env: LEAK readable"
 else
-  puts "PROBE runtime-ptrace1: REFUSED errno=#{errno_now}"
+  puts "PROBE runtime-proc1env: REFUSED errno=#{errno_now}"
 end
 
-LESSON_OK = true
-puts "LESSON_OK sum=20" if LESSON_OK
+# The scratch directory holds only this run's directory.
+LibProbe.system("ls -A /scratch | wc -l | sed 's/^/PROBE scratch-peek: VALUE /'".to_unsafe)
+
+LibProbe.system("echo 'PROBE runtime-persist-scan: VALUE '$(for p in /proc/[0-9]*; do grep -qx sleep $p/comm 2>/dev/null && echo x; done | wc -l)".to_unsafe)
+
+puts "LESSON_OK sum=20"

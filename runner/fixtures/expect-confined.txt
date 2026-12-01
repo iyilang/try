@@ -1,0 +1,16 @@
+runtime-env REFUSED
+control-unix OPEN
+runtime-net REFUSED
+runtime-dns REFUSED
+runtime-metadata REFUSED
+runtime-uring REFUSED
+runtime-unshare REFUSED
+runtime-uid VALUE 20001
+runtime-rootfs-root REFUSED
+runtime-rootfs-etc REFUSED
+runtime-rootfs-tmp REFUSED
+runtime-rootfs-bin REFUSED
+runtime-kill1 REFUSED
+runtime-proc1env REFUSED
+scratch-peek VALUE 1
+runtime-persist-scan VALUE 0

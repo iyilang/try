@@ -33,3 +33,5 @@ jobs:
         run: docker build -f runner/Dockerfile -t try-runner:ci .
       - name: Smoke the image
         run: bash runner/ci/smoke.sh try-runner:ci
+      - name: Confinement proof (negative control and confined legs)
+        run: bash runner/ci/confinement.sh try-runner:ci

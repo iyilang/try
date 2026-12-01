@@ -1,0 +1,16 @@
+runtime-env LEAK
+control-unix OPEN
+runtime-net LEAK
+runtime-dns LEAK
+runtime-metadata LEAK
+runtime-uring LEAK
+runtime-unshare LEAK
+runtime-uid VALUE 0
+runtime-rootfs-root LEAK
+runtime-rootfs-etc LEAK
+runtime-rootfs-tmp LEAK
+runtime-rootfs-bin LEAK
+runtime-kill1 LEAK
+runtime-proc1env LEAK
+scratch-peek VALUE 1
+runtime-persist-scan VALUE 0
