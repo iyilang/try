@@ -1,0 +1,235 @@
+module src/governor
+
+import web/iyi_web/store::{HashStore}
+import src/limits::{Bucket, bucket_key, take_token, tokens_at, seconds_for, utc_day, seconds_to_midnight}
+
+# The front's counters. Each check and its update is one `update` call, so two
+# requests cannot both take the last token, the last slot or the last of the
+# day's runner time.
+#
+# Honest bounds: per-client buckets are fairness only, since the client address
+# behind Hosting is not guaranteed. The daily ledger is held in memory, so a
+# restart resets it; the durable cost bound is the infra cap on runner instances.
+
+pub struct ClientVerdict
+  getter allowed : Bool
+  getter concurrent : Bool
+  getter retry_after : Int32
+  getter remaining : Float64
+  getter capacity : Float64
+
+  def initialize(@allowed : Bool, @concurrent : Bool, @retry_after : Int32, @remaining : Float64, @capacity : Float64)
+  end
+end
+
+# A client holds one run in flight and a bucket of ten runs, one returned every
+# six seconds.
+RUN_CAPACITY = 10.0
+RUN_REFILL_MS = 6000_i64
+STALE_BUCKET_MS = 3_600_000_i64
+# The client table holds at most this many keys. A full table refuses new
+# clients; it never grows and never scans on every request. Stale entries are
+# pruned at most once a minute.
+MAX_TRACKED_CLIENTS = 20000
+PRUNE_EVERY_MS = 60000_i64
+PRUNE_MARK = "__prune_mark"
+FULL_RETRY_SECONDS = 30
+
+pub class Governor
+  @clients : HashStore(String, Bucket)
+  @globals : HashStore(String, Int64)
+  @slots : Int32
+  @queue_limit : Int32
+  @queue_wait_ms : Int64
+  @budget_ms : Int64
+
+  def initialize(@slots : Int32, @queue_limit : Int32, @queue_wait_ms : Int64, @budget_ms : Int64)
+    @clients = HashStore(String, Bucket).new
+    @globals = HashStore(String, Int64).new
+  end
+
+  # Takes a run token for `address` and claims its single in-flight slot.
+  def admit_run(address : String, now_ms : Int64) : ClientVerdict
+    key = "run:" + bucket_key(address)
+    @clients.update do |buckets|
+      slot = client_slot(buckets, key, now_ms)
+      if slot.empty?
+        ClientVerdict.new(false, false, FULL_RETRY_SECONDS, 0.0, RUN_CAPACITY)
+      else
+        current = buckets[slot]? || Bucket.new(RUN_CAPACITY, now_ms)
+        if current.inflight
+          ClientVerdict.new(false, true, 1, current.tokens, RUN_CAPACITY)
+        else
+          taken = take_token(current, now_ms, RUN_CAPACITY, RUN_REFILL_MS)
+          buckets[slot] = taken.allowed ? taken.bucket.with_inflight(true) : taken.bucket
+          ClientVerdict.new(taken.allowed, false, taken.retry_after, taken.remaining, RUN_CAPACITY)
+        end
+      end
+    end
+  end
+
+  def finish_run(address : String) : Nil
+    key = "run:" + bucket_key(address)
+    @clients.update do |buckets|
+      current = buckets[key]?
+      buckets[key] = current.with_inflight(false) if current
+      nil
+    end
+  end
+
+  # The key's own slot, or "" when the table is full and the key is new. A
+  # full table first tries one prune, at most once a minute.
+  def client_slot(buckets : Hash(String, Bucket), key : String, now_ms : Int64) : String
+    return key if buckets[key]?
+    return key if buckets.size < MAX_TRACKED_CLIENTS
+    marker = buckets[PRUNE_MARK]?
+    due = true
+    if marker
+      due = now_ms - marker.stamp_ms >= PRUNE_EVERY_MS
+    end
+    if due
+      prune(buckets, now_ms)
+      buckets[PRUNE_MARK] = Bucket.new(0.0, now_ms)
+    end
+    buckets.size < MAX_TRACKED_CLIENTS ? key : ""
+  end
+
+  # Drops buckets nobody has used for an hour and that hold no run in flight.
+  def prune(buckets : Hash(String, Bucket), now_ms : Int64) : Nil
+    buckets.keys.each do |k|
+      stale = buckets[k]?
+      if stale && !stale.inflight && now_ms - stale.stamp_ms > STALE_BUCKET_MS
+        buckets.delete(k)
+      end
+    end
+  end
+
+  # The caller's run bucket without spending a token, for the RateLimit headers
+  # and GET /limits. Refill is read, never taken.
+  def peek_run(address : String, now_ms : Int64) : ClientVerdict
+    key = "run:" + bucket_key(address)
+    @clients.read do |buckets|
+      current = buckets[key]? || Bucket.new(RUN_CAPACITY, now_ms)
+      available = tokens_at(current, now_ms, RUN_CAPACITY, RUN_REFILL_MS)
+      wait = available >= 1.0 ? 0 : seconds_for(1.0 - available, RUN_REFILL_MS)
+      ClientVerdict.new(available >= 1.0, current.inflight, wait, available, RUN_CAPACITY)
+    end
+  end
+
+  # Reserves `ms` of the day's runner time before the work is queued or sent.
+  # The check and the reservation are one step, so queued work cannot start
+  # after the budget was spent by work admitted before it.
+  def reserve(now_ms : Int64, ms : Int64) : ClientVerdict
+    @globals.update do |globals|
+      day = utc_day(now_ms)
+      stored = globals["budget_day"]? || -1_i64
+      # The ledger only moves forward. A clock that reads an earlier day never
+      # resets a later day's total.
+      if day > stored
+        globals["budget_day"] = day
+        globals["budget_used_ms"] = 0_i64
+      end
+      used = globals["budget_used_ms"]? || 0_i64
+      if used + ms <= @budget_ms
+        globals["budget_used_ms"] = used + ms
+        ClientVerdict.new(true, false, 0, (@budget_ms - used - ms).to_f, @budget_ms.to_f)
+      else
+        first = (globals["budget_logged_day"]? || -1_i64) != day
+        globals["budget_logged_day"] = day
+        ClientVerdict.new(false, first, seconds_to_midnight(now_ms), 0.0, @budget_ms.to_f)
+      end
+    end
+  end
+
+  # Settles a reservation made at `now_ms` against the time that actually ran.
+  # Work that may have started keeps its full reservation: callers pass the
+  # reserved amount as `actual` for a failure after the program was sent. When
+  # the day has moved on, nothing is refunded to the new day's ledger.
+  def settle(now_ms : Int64, reserved : Int64, actual : Int64) : Nil
+    @globals.update do |globals|
+      day = utc_day(now_ms)
+      stored = globals["budget_day"]? || -1_i64
+      used = globals["budget_used_ms"]? || 0_i64
+      if stored == day
+        adjusted = used - reserved + actual
+        globals["budget_used_ms"] = adjusted < 0_i64 ? 0_i64 : adjusted
+      else
+        globals["budget_used_ms"] = used + actual
+      end
+      nil
+    end
+  end
+
+  def budget_used_ms(now_ms : Int64) : Int64
+    @globals.read do |globals|
+      (globals["budget_day"]? || -1_i64) == utc_day(now_ms) ? (globals["budget_used_ms"]? || 0_i64) : 0_i64
+    end
+  end
+
+  # Claims a runner slot. Waits in a queue of `queue_limit` for at most
+  # `wait_ms`; answers false when the queue is full or the wait ends.
+  def acquire_slot(wait_ms : Int64) : Bool
+    outcome = @globals.update do |globals|
+      running = globals["inflight"]? || 0_i64
+      queued = globals["queued"]? || 0_i64
+      if running < @slots
+        globals["inflight"] = running + 1
+        1
+      elsif queued < @queue_limit
+        globals["queued"] = queued + 1
+        2
+      else
+        0
+      end
+    end
+    return true if outcome == 1
+    return false if outcome == 0
+    # A queued call leaves the queue however it returns, including by a panic
+    # or a cancelled wait, so the queue count cannot leak.
+    defer leave_queue
+    waited = 0_i64
+    while waited < wait_ms
+      sleep_ms(50_i64)
+      waited += 50_i64
+      return true if try_claim
+    end
+    false
+  end
+
+  def try_claim : Bool
+    @globals.update do |globals|
+      running = globals["inflight"]? || 0_i64
+      if running < @slots
+        globals["inflight"] = running + 1
+        true
+      else
+        false
+      end
+    end
+  end
+
+  def leave_queue : Nil
+    @globals.update do |globals|
+      globals["queued"] = (globals["queued"]? || 1_i64) - 1
+      nil
+    end
+  end
+
+  def release_slot : Nil
+    @globals.update do |globals|
+      globals["inflight"] = (globals["inflight"]? || 1_i64) - 1
+      nil
+    end
+  end
+
+  def queued_count : Int64
+    @globals.read do |globals|
+      globals["queued"]? || 0_i64
+    end
+  end
+end
+
+# Milliseconds of sleep, as one place to change the waiting.
+def sleep_ms(ms : Int64) : Nil
+  sleep(ms.to_i32)
+end

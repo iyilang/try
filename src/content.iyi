@@ -1,0 +1,324 @@
+module src/content
+
+import std/file::{File}
+import std/json::{JSON, Any}
+import github.com/jwaldrip/markd/markd
+import web/iyi_web/store::{HashStore, ArrayStore}
+import src/problem::{problem_codes}
+import src/jsonx::{str_of, hash_of}
+
+# Pages, their Markdown twins, negotiation, the gallery and the discovery
+# files (contract C-T, C-L). Every page is read and rendered once at startup,
+# so a missing page stops the program instead of answering 404 for a code the
+# API sends. No request runs the Markdown renderer.
+#
+# A page's HTML and its Markdown come from one body. The Markdown twin is
+# byte-identical whether asked for at `R.md` or by `Accept` on `R`.
+
+pub struct Page
+  getter path : String
+  getter title : String
+  getter description : String
+  getter body : String
+  # The body as HTML, rendered when the page is built at startup.
+  getter rendered : String
+
+  def initialize(@path : String, @title : String, @description : String, @body : String)
+    @rendered = Markd.to_html(@body)
+  end
+
+  # The twin: title, a source line naming the canonical URL, then the body.
+  # The absolute URL is built per request, so a custom domain needs no rebuild.
+  def twin(base : String) : String
+    twin_at(base, @path)
+  end
+
+  def twin_at(base : String, path : String) : String
+    "# " + @title + "\n\nSource: " + base + path + "\n\n" + @body
+  end
+
+  def html(base : String) : String
+    "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n" +
+      "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n" +
+      "<title>" + escape_html(@path == "/" ? @title : @title + " · iyi try") + "</title>\n" +
+      "<meta name=\"description\" content=\"" + escape_html(@description) + "\">\n" +
+      "<link rel=\"canonical\" href=\"" + base + @path + "\">\n" +
+      "<link rel=\"alternate\" type=\"text/markdown\" href=\"" + markdown_path(@path) + "\">\n" +
+      "<script src=\"/assets/app.js\" defer></script>\n" +
+      "</head>\n<body>\n<a href=\"#main\">Skip to content</a>\n<main id=\"main\">\n" +
+      @rendered + "</main>\n</body>\n</html>\n"
+  end
+end
+
+pub def markdown_path(path : String) : String
+  path == "/" ? "/index.md" : path + ".md"
+end
+
+pub def escape_html(text : String) : String
+  text.gsub("&", "&amp;").gsub("<", "&lt;").gsub(">", "&gt;").gsub("\"", "&quot;")
+end
+
+NOT_FOUND_PATH = "/404"
+
+pub class Pages
+  @items : HashStore(String, Page)
+  @order : ArrayStore(String)
+
+  def initialize
+    @items = HashStore(String, Page).new
+    @order = ArrayStore(String).new
+  end
+
+  # Adds a page that is listed in the sitemap and the llms files.
+  def add(page : Page) : Nil
+    raise "duplicate page " + page.path if @items[page.path]?
+    remember(page)
+    @order.update { |order| order << page.path; nil }
+  end
+
+  # Keeps a page that is served but not listed, such as the 404 page.
+  def keep(page : Page) : Nil
+    remember(page)
+  end
+
+  def remember(page : Page) : Nil
+    @items.update { |items| items[page.path] = page; nil }
+  end
+
+  def find(path : String) : Page?
+    @items[path]?
+  end
+
+  # Every listed page in the order it was added.
+  def ordered : Array(Page)
+    found = [] of Page
+    @order.to_a.each do |path|
+      page = @items[path]?
+      found << page if page
+    end
+    found
+  end
+end
+
+# One example as the manifest and its files describe it.
+pub struct ExampleFile
+  getter slug : String
+  getter title : String
+  getter description : String
+  getter source : String
+  getter output : String
+
+  def initialize(@slug : String, @title : String, @description : String, @source : String, @output : String)
+  end
+end
+
+# content/examples/index.txt holds one line per example: slug|title|description.
+# Each example has its source (slug.iyi) and the output recorded at image
+# build time (slug.out).
+pub def read_examples(dir : String) : Array(ExampleFile)
+  found = [] of ExampleFile
+  File.read(dir + "/examples/index.txt").split('\n').each do |line|
+    next if line.strip.empty?
+    fields = line.split('|')
+    raise "bad example line: " + line unless fields.size == 3
+    slug = fields[0].strip
+    found << ExampleFile.new(slug, fields[1].strip, fields[2].strip,
+      File.read(dir + "/examples/" + slug + ".iyi"), File.read(dir + "/examples/" + slug + ".out"))
+  end
+  found
+end
+
+# The example as a page: its source, and the output with the compiler that
+# recorded it.
+pub def example_page(example : ExampleFile, compiler : String) : Page
+  body = example.description + "\n\n## Source\n\n```iyi\n" + example.source + "```\n\n## Output\n\nRecorded with " + compiler + ".\n\n```output\n" + example.output + "```\n"
+  Page.new("/examples/" + example.slug, example.title, example.description, body)
+end
+
+# The gallery list as the API serves it.
+pub def examples_json(examples : Array(ExampleFile), compiler : String) : String
+  JSON.build do |json|
+    json.object do
+      json.field("compiler", compiler)
+      json.field("examples") do
+        json.array do
+          examples.each do |example|
+            json.object do
+              json.field("slug", example.slug)
+              json.field("title", example.title)
+              json.field("description", example.description)
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+# One example's detail as the API serves it.
+pub def example_json(example : ExampleFile, compiler : String) : String
+  JSON.build do |json|
+    json.object do
+      json.field("slug", example.slug)
+      json.field("title", example.title)
+      json.field("description", example.description)
+      json.field("compiler", compiler)
+      json.field("source", example.source)
+      json.field("output", example.output)
+    end
+  end
+end
+
+# Reads the content directory into the page set. `api_text` is the API
+# reference, generated from the OpenAPI document.
+pub def load_pages(dir : String, api_text : String, compiler : String) : Pages
+  pages = Pages.new
+  pages.add(read_page(dir + "/pages/index.md", "/"))
+  pages.add(read_page(dir + "/pages/about.md", "/about"))
+  pages.add(Page.new("/api", "API reference", "The run API, its limits and its errors.", api_text))
+  problem_codes.each do |code|
+    pages.add(read_page(dir + "/problems/" + code + ".md", "/problems/" + code))
+  end
+  examples = read_examples(dir)
+  listing = "# Examples\n\nPrograms that run on the sandbox. Each shows the output recorded when it was checked.\n\n" +
+    examples.map { |e| "- [" + e.title + "](/examples/" + e.slug + "): " + e.description }.join("\n") + "\n"
+  pages.add(Page.new("/examples", "Examples", "Programs to run on the sandbox, with their recorded output.", listing))
+  examples.each do |example|
+    pages.add(example_page(example, compiler))
+  end
+  pages.keep(Page.new(NOT_FOUND_PATH, "Not found", "There is no page at this address.", "There is no page at this address. See [the index](/).\n"))
+  pages
+end
+
+def read_page(file : String, path : String) : Page
+  lines = File.read(file).split('\n')
+  raise file + " must start with a # title" unless lines[0].starts_with?("# ")
+  title = lines[0][2, lines[0].size - 2].strip
+  rest = lines[1, lines.size - 1].join("\n")
+  description = ""
+  rest.split('\n').each do |line|
+    text_line = line.strip
+    next if text_line.empty?
+    description = text_line
+    break
+  end
+  Page.new(path, title, description, rest)
+end
+
+# Whether an Accept header asks for Markdown in preference to HTML. The
+# Markdown q-value must be above zero and at least the HTML one, so `*/*`
+# alone gets HTML.
+pub def wants_markdown?(accept : String?) : Bool
+  return false if accept.nil?
+  markdown_q = 0.0
+  html_q = 0.0
+  accept.split(',').each do |entry|
+    parts = entry.split(';')
+    media = parts[0].strip.downcase
+    quality = 1.0
+    parts.each do |param|
+      text = param.strip
+      if text.starts_with?("q=")
+        parsed = text[2, text.size - 2].to_f?
+        quality = parsed if parsed
+      end
+    end
+    if media == "text/markdown" || media == "text/x-markdown"
+      markdown_q = quality if quality > markdown_q
+    elsif media == "text/html"
+      html_q = quality if quality > html_q
+    end
+  end
+  markdown_q > 0.0 && markdown_q >= html_q
+end
+
+# What a page request answers: status, content type, body, and whether it is
+# the Markdown form (which carries Content-Location, not an alternate link).
+pub struct Rendered
+  getter status : Int32
+  getter content_type : String
+  getter body : String
+  getter markdown : Bool
+
+  def initialize(@status : Int32, @content_type : String, @body : String, @markdown : Bool)
+  end
+end
+
+HTML_TYPE = "text/html; charset=utf-8"
+MARKDOWN_TYPE = "text/markdown; charset=utf-8"
+
+# Resolves a request path (with its `.md` suffix if it has one) against the
+# pages. An unknown path answers the stored 404 page, which negotiates the
+# same way, with the requested path in its twin's source line.
+pub def render_path(pages : Pages, base : String, raw_path : String, accept : String?) : Rendered
+  as_markdown = raw_path.ends_with?(".md")
+  path = as_markdown ? raw_path[0, raw_path.size - 3] : raw_path
+  path = "/" if path.empty? || path == "/index"
+  path = path[0, path.size - 1] if path.size > 1 && path.ends_with?("/")
+  found = pages.find(path)
+  status = found ? 200 : 404
+  page = found ? found : pages.find(NOT_FOUND_PATH).as(Page)
+  if as_markdown || wants_markdown?(accept)
+    return Rendered.new(status, MARKDOWN_TYPE, page.twin_at(base, path), true)
+  end
+  Rendered.new(status, HTML_TYPE, page.html(base), false)
+end
+
+# llms.txt: the site in the llmstxt.org shape, every page as a Markdown link.
+pub def llms_txt(pages : Pages, base : String, guides_url : String) : String
+  out = "# iyi try\n\n> Run iyi programs on a sandbox over HTTP. The API takes source, returns output, exit code and diagnostics, and explains errors with the SPEC section they cite.\n\n"
+  out += "## How to run code\n\n"
+  out += "- Run a program: `curl -s -X POST " + base + "/api/v1/run -H 'Content-Type: application/json' -d '{\"source\":\"puts 1 + 1\\n\"}'`\n"
+  out += "- API description: " + base + "/openapi.json\n"
+  out += "- Limits and your current bucket: " + base + "/api/v1/limits\n\n"
+  out += "## Pages\n\n"
+  pages.ordered.each do |page|
+    out += "- [" + page.title + "](" + base + markdown_path(page.path) + "): " + page.description + "\n"
+  end
+  out += "\n## Guides\n\n"
+  if guides_url.empty?
+    out += "- The guides are not published on this origin yet.\n"
+  else
+    out += "- [Guides](" + guides_url + "/llms.txt): the iyi guides, with runnable cells that call this API.\n"
+  end
+  out
+end
+
+# llms-full.txt: every listed page's Markdown twin, in order.
+pub def llms_full(pages : Pages, base : String) : String
+  pages.ordered.map { |page| page.twin(base) }.join("\n\n---\n\n")
+end
+
+pub def sitemap(pages : Pages, base : String) : String
+  urls = pages.ordered.map { |page| "<url><loc>" + escape_html(base + page.path) + "</loc></url>" }
+  "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n" +
+    urls.join("\n") + "\n</urlset>\n"
+end
+
+pub def robots(base : String) : String
+  "User-agent: *\nAllow: /\nSitemap: " + base + "/sitemap.xml\n"
+end
+
+# The API reference page, written from the OpenAPI document, so the page and
+# the document cannot describe different routes. Links are relative, so the
+# body does not depend on the host it is served from.
+pub def api_body(openapi_text : String) : String
+  lines = [] of String
+  doc = JSON.parse?(openapi_text)
+  top = doc ? doc.as_h? : nil
+  paths = top ? hash_of(top, "paths") : nil
+  if paths
+    paths.each do |path, entry|
+      methods = entry.as_h?
+      next if methods.nil?
+      methods.each do |method, operation|
+        next unless ["get", "post", "put", "delete"].includes?(method)
+        op = operation.as_h?
+        summary = op ? (str_of(op, "summary") || "") : ""
+        lines << "- `" + method.upcase + " " + path + "`: " + summary
+      end
+    end
+  end
+  "# API reference\n\nThe run API takes JSON over POST and returns JSON. The full description is at [/openapi.json](/openapi.json).\n\n## Endpoints\n\n" +
+    lines.sorted.join("\n") + "\n"
+end

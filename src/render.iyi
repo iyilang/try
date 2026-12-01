@@ -1,0 +1,97 @@
+module src/render
+
+import std/json::{JSON, Any}
+import src/request::{Expectation}
+import src/service::{Answer, Service, OUTPUT_BYTES, WALL_MS, iso8601}
+import src/explain::{enrich}
+import src/jsonx::{i32_of, str_of}
+
+# The JSON an API answer carries, in the key order contract C-A fixes.
+# Anything not applicable to a mode is `null`, never absent. Diagnostics and
+# the check object are JSON text built elsewhere, so they are spliced in raw.
+# Explain's diagnostics are always an array, even when the program compiled.
+
+pub def render(service : Service, answer : Answer, expect : Expectation?, source : String, explain : Bool) : String
+  recorded = answer.recorded
+  check = service.check_object(recorded, expect)
+  diagnostics = explain ? enrich(recorded.diagnostics, source, service.spec) : normalized(recorded.diagnostics)
+  shown = explain || recorded.diagnostics
+  JSON.build do |json|
+    json.object do
+      json.field("id", answer.id)
+      json.field("version", recorded.version)
+      json.field("mode", explain ? "explain" : answer.mode)
+      json.field("phase", recorded.phase)
+      json.field("exit_code", recorded.exit_code)
+      json.field("signal", recorded.signal)
+      json.field("timed_out", recorded.timed_out)
+      json.field("stdout", recorded.stdout)
+      json.field("stderr", recorded.stderr)
+      json.field("stdout_truncated", recorded.stdout_truncated)
+      json.field("stderr_truncated", recorded.stderr_truncated)
+      json.field("diagnostics") do
+        if shown
+          json.raw(diagnostics)
+        else
+          json.null
+        end
+      end
+      json.field("formatted", recorded.formatted)
+      json.field("check") do
+        if check
+          json.raw(check)
+        else
+          json.null
+        end
+      end
+      json.field("duration_ms") do
+        json.object do
+          json.field("compile", recorded.compile_ms)
+          json.field("run", recorded.run_ms)
+          json.field("total", answer.total_ms)
+        end
+      end
+      json.field("cached", answer.cached)
+      json.field("ran_at", iso8601(recorded.ran_ms))
+      json.field("limits") do
+        json.object do
+          json.field("wall_ms", WALL_MS)
+          json.field("output_bytes", OUTPUT_BYTES)
+        end
+      end
+      if explain
+        json.field("clean", diagnostics == "[]")
+      end
+    end
+  end
+end
+
+# Run and check diagnostics: the compiler's fields with `file` set to
+# main.iyi, the form contract C-A fixes.
+pub def normalized(diagnostics : String?) : String
+  items = diagnostics ? JSON.parse?(diagnostics) : nil
+  list = items ? items.as_a? : nil
+  JSON.build do |json|
+    json.array do
+      (list || [] of Any).each do |entry|
+        found = entry.as_h?
+        next if found.nil?
+        json.object do
+          json.field("file", "main.iyi")
+          json.field("line", i32_of(found, "line") || 0)
+          json.field("column", i32_of(found, "column") || 0)
+          json.field("size", i32_of(found, "size") || 0)
+          json.field("message", str_of(found, "message") || "")
+          json.field("spec") do
+            spec = found["spec"]?
+            if spec
+              json.raw(spec.to_json)
+            else
+              json.null
+            end
+          end
+        end
+      end
+    end
+  end
+end
