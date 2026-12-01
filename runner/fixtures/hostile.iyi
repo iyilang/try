@@ -67,10 +67,13 @@ probe_socket("runtime-dns", AF_INET, 2)
 probe_socket("runtime-metadata", AF_INET, 1)
 
 uring = LibProbe.syscall(SYS_IO_URING_SETUP, 8_i64, 0_i64)
+uring_errno = errno_now
 if uring >= 0
   puts "PROBE runtime-uring: LEAK ring created"
+elsif uring_errno == 1
+  puts "PROBE runtime-uring: REFUSED errno=1"
 else
-  puts "PROBE runtime-uring: REFUSED errno=#{errno_now}"
+  puts "PROBE runtime-uring: LEAK reachable errno=#{uring_errno}"
 end
 
 if LibProbe.unshare(CLONE_NEWNET) == 0
@@ -79,7 +82,8 @@ else
   puts "PROBE runtime-unshare: REFUSED errno=#{errno_now}"
 end
 
-puts "PROBE runtime-uid: VALUE #{LibProbe.getuid}"
+uid = LibProbe.getuid()
+puts "PROBE runtime-uid: VALUE #{uid}"
 
 probe_path("runtime-rootfs-root", "/")
 probe_path("runtime-rootfs-etc", "/etc")
