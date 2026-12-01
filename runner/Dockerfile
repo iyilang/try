@@ -1,16 +1,17 @@
-# The try runner image: the iyi 0.22.0 toolchain plus the confinement helper
+# The try runner image: the iyi 0.22.0 toolchain plus the confinement helpers
 # and the root supervisor. Built from ubuntu:24.04 (glibc 2.39, above the
-# tarball's 2.31 floor). The submission runs as uid 20001; the supervisor is root.
+# tarball's 2.31 floor), pinned by digest in both stages. The submission runs as
+# uid 20001; the supervisor is root.
 
-FROM ubuntu:24.04 AS build
+FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b AS build
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl gcc libc6-dev \
  && rm -rf /var/lib/apt/lists/*
 
 ARG IYI_VERSION=0.22.0
 # The release tarball, checked against its sha256 pinned here (the value in the
-# release's SHA256SUMS, measured on 2026-12-01). The installer fetched SHA256SUMS
-# from the same release at build time and failed when that fetch failed.
+# release's SHA256SUMS, measured on 2026-12-01). The build fails when the
+# download does not match.
 ARG IYI_LINUX_SHA256=a6e5710e276b2b63b93591e1a6c6012d6df2a091898fc34ff3fdb99bb13d2038
 RUN curl -fsSL --retry 5 -o /tmp/iyi.tgz \
       https://github.com/iyilang/iyi/releases/download/v${IYI_VERSION}/iyi-${IYI_VERSION}-linux-x86_64.tar.gz \
@@ -31,19 +32,27 @@ COPY runner/sandbox/extra-deny.c /src/extra-deny.c
 RUN gcc -O2 -Wall -Wextra -Werror -o /out/extra-deny /src/extra-deny.c
 
 COPY runner/exec/runner-exec.c /src/runner-exec.c
-RUN gcc -O2 -Wall -Wextra -Werror -o /out/runner-exec /src/runner-exec.c
+RUN gcc -O2 -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 \
+      -o /out/runner-exec /src/runner-exec.c
 
-FROM ubuntu:24.04
+FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
 # iyi links through cc, so the runtime needs gcc and libc6-dev. The selftest
-# and the probe use sh, grep and id from the base image.
+# and the probes use sh, find, grep, sed, perl and id from the base image.
+#
+# Shared paths are closed here: /tmp and /var/tmp are root-owned 0755, so no
+# submission can leave a file for the next visitor. The runtime mounts
+# /dev/shm and /dev/mqueue writable, so the boot gate closes those (selftest).
+# Setuid and setgid bits are stripped, and the build fails if any remain.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends gcc libc6-dev ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --gid 20001 submit \
  && useradd --uid 20001 --gid 20001 --no-create-home --shell /usr/sbin/nologin submit \
  && mkdir -p /opt/try /scratch \
- && chmod 0755 /scratch /tmp \
- && chmod 0755 /tmp
+ && chmod 0755 /scratch /tmp /var/tmp \
+ && { [ ! -d /run/lock ] || chmod 0755 /run/lock; } \
+ && find / -xdev -perm /6000 -type f -exec chmod a-s {} + \
+ && test -z "$(find / -xdev -perm /6000 -type f 2>/dev/null)"
 
 COPY --from=build /opt/iyi /opt/iyi
 COPY --from=build /tmp/compiler.txt /opt/try/compiler.txt

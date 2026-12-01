@@ -15,6 +15,11 @@
  *   - socket(AF_NETLINK, _, protocol): only NETLINK_ROUTE (0) passes.
  *   - shmget, msgget, semget, mq_open: System V and POSIX IPC objects, which
  *     outlive a run and are shared by every visitor under uid 20001.
+ *   - the mount API (fsopen, fsconfig, fsmount, fspick, open_tree, move_mount,
+ *     mount_setattr), handle lookups (name_to_handle_at, open_by_handle_at),
+ *     chroot, kernel module and kexec calls, reboot, swapon and swapoff,
+ *     acct and quotactl: no capability reaches them, but each is named here so
+ *     that a missing capability is never the only thing standing in the way.
  *
  * Exit codes: 70 no_new_privs, 71 filter install, 72 filter not proven,
  * 74 exec, 2 usage. Non-zero before exec means nothing ran.
@@ -61,10 +66,42 @@
    CLONE_NEWNET | CLONE_NEWCGROUP)
 
 static const long denied[] = {
-    __NR_unshare,     __NR_setns,      __NR_clone3,  __NR_mount,
-    __NR_umount2,     __NR_pivot_root, __NR_bpf,     __NR_perf_event_open,
-    __NR_userfaultfd, __NR_keyctl,     __NR_add_key, __NR_request_key,
-    __NR_shmget,      __NR_msgget,     __NR_semget,  __NR_mq_open,
+    __NR_unshare,
+    __NR_setns,
+    __NR_clone3,
+    __NR_mount,
+    __NR_umount2,
+    __NR_pivot_root,
+    __NR_bpf,
+    __NR_perf_event_open,
+    __NR_userfaultfd,
+    __NR_keyctl,
+    __NR_add_key,
+    __NR_request_key,
+    __NR_shmget,
+    __NR_msgget,
+    __NR_semget,
+    __NR_mq_open,
+    __NR_fsopen,
+    __NR_fsconfig,
+    __NR_fsmount,
+    __NR_fspick,
+    __NR_open_tree,
+    __NR_move_mount,
+    __NR_mount_setattr,
+    __NR_name_to_handle_at,
+    __NR_open_by_handle_at,
+    __NR_chroot,
+    __NR_init_module,
+    __NR_finit_module,
+    __NR_delete_module,
+    __NR_kexec_load,
+    __NR_kexec_file_load,
+    __NR_reboot,
+    __NR_swapon,
+    __NR_swapoff,
+    __NR_acct,
+    __NR_quotactl,
 };
 #define N_DENIED (sizeof denied / sizeof denied[0])
 

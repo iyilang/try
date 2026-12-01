@@ -26,7 +26,7 @@ printf 'import std/http::{HTTP}\nputs "std/http ok"\n' > "$work/std-http.iyi"
 programs=("$work/hello.iyi" "$work/std-http.iyi")
 for f in "$work"/samples/*.iyi; do programs+=("$f"); done
 
-docker run -d --name try-measure -p "$port:9292" "$image" >/dev/null
+docker run -d --name try-measure --security-opt seccomp=unconfined --security-opt apparmor=unconfined --tmpfs "/scratch:rw,exec,nosuid,size=512m,nr_inodes=65536,mode=0755" -p "$port:9292" "$image" >/dev/null
 for _ in $(seq 120); do
   [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/health")" = 200 ] && break
   sleep 1

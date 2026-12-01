@@ -1,0 +1,10 @@
+# Compile-time shell through the link flags. The link command runs a shell as
+# uid 20001 in the run directory and replaces stdin.txt with a FIFO. The run
+# must still read the stdin of its own request. Expected: phase run, exit 0,
+# stdout "from-request\n". A supervisor that reopens stdin.txt by name after
+# the compile blocks on the FIFO for ever.
+@[Link(ldflags: "$(rm -f stdin.txt; mkfifo stdin.txt)")]
+lib LibLinkFifo
+end
+
+puts STDIN.gets

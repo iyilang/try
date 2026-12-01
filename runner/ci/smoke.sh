@@ -7,13 +7,21 @@ image=${1:?usage: smoke.sh <image>}
 here=$(cd "$(dirname "$0")/.." && pwd)
 port=9292
 unsafe_port=9293
+run_opts=(
+  --security-opt seccomp=unconfined
+  --security-opt apparmor=unconfined
+  --tmpfs "/scratch:rw,exec,nosuid,size=512m,nr_inodes=65536,mode=0755"
+)
 
 # Image facts (spec 8.2): the stdlib and daemon are gone, uid 20001 exists,
-# /tmp is root-owned 0755, and no build secret mount is declared.
+# /tmp and /var/tmp are root-owned 0755, no setuid or setgid file remains, and
+# no build secret mount is declared.
 docker run --rm --entrypoint sh "$image" -c \
   'test ! -e /opt/iyi/share/iyi/crystal && test ! -e /opt/iyi/bin/iyi-daemon &&
-   test "$(id -u submit)" = 20001 && test "$(stat -c %a /tmp)" = 755 &&
-   test "$(stat -c %u /tmp)" = 0' \
+   test "$(id -u submit)" = 20001 &&
+   test "$(stat -c %a /tmp)" = 755 && test "$(stat -c %u /tmp)" = 0 &&
+   test "$(stat -c %a /var/tmp)" = 755 && test "$(stat -c %u /var/tmp)" = 0 &&
+   test -z "$(find / -xdev -perm /6000 -type f 2>/dev/null)"' \
   || { echo "FAIL: image facts do not hold" >&2; exit 1; }
 [ -f "$here/Dockerfile" ] || { echo "FAIL: $here/Dockerfile missing" >&2; exit 1; }
 if grep -q -- '--mount=type=secret' "$here/Dockerfile"; then
@@ -22,6 +30,7 @@ if grep -q -- '--mount=type=secret' "$here/Dockerfile"; then
 fi
 echo "image facts hold"
 
+cname=""
 wait_for() { # wait_for <url> <expected-code>
   local url=$1 want=$2 code=000
   for _ in $(seq 90); do
@@ -41,7 +50,7 @@ trap cleanup EXIT
 
 # Confined mode: /health 200 only after the boot self-test.
 cname=try-confined
-docker run -d --name try-confined -p "$port:9292" "$image" >/dev/null
+docker run -d --name try-confined "${run_opts[@]}" -p "$port:9292" "$image" >/dev/null
 wait_for "http://127.0.0.1:$port/health" 200
 health=$(curl -s "http://127.0.0.1:$port/health")
 echo "confined health: $health"
@@ -61,9 +70,11 @@ echo "$bad" | jq -e '.phase == "compile" and .exit_code != 0 and (.diagnostics |
 
 docker rm -f try-confined >/dev/null
 
-# Unsafe mode: /health is 503 and never answers ok.
+# Unsafe mode: /health is 503 and never answers ok. It listens on loopback only,
+# so the container shares the host network namespace for this leg.
 cname=try-unsafe
-docker run -d --name try-unsafe -e ALLOW_UNSAFE=true -p "$unsafe_port:9292" "$image" >/dev/null
+docker run -d --name try-unsafe "${run_opts[@]}" --network host \
+  -e PORT="$unsafe_port" -e ALLOW_UNSAFE=true "$image" >/dev/null
 wait_for "http://127.0.0.1:$unsafe_port/health" 503
 unsafe=$(curl -s "http://127.0.0.1:$unsafe_port/health")
 echo "unsafe health: $unsafe"

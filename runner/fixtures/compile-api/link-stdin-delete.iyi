@@ -1,0 +1,9 @@
+# Compile-time shell through the link flags. The link command deletes stdin.txt
+# in the run directory. The run must still read the stdin of its own request.
+# Expected: phase run, exit 0, stdout "from-request\n". A supervisor that
+# reopens stdin.txt by name after the compile fails and exits.
+@[Link(ldflags: "$(rm -f stdin.txt)")]
+lib LibLinkDelete
+end
+
+puts STDIN.gets

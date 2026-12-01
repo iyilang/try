@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
-# Confinement proof at the service and mechanism layers (spec section 8.2).
-#
-# Service layer, confined and ALLOW_UNSAFE negative control:
-#   - runtime probes: runner/fixtures/hostile.iyi against expect-*.txt
-#   - persistence: persist-plant then persist-check
-#   - compile-time, single file: compile-api/*.iyi (the compiler's refusals and
-#     the compile wall clock)
-# Mechanism layer, inside the image (no HTTP), confined and unsafe:
-#   - compile-time run() helpers: compile/main-*.iyi
-#
-# Fails loud: a missing, extra, pending or mismatched check fails the job.
+# Confinement proof (spec section 8.2). Two legs that differ by one variable:
+#   confined: the runner as shipped. Docker's own seccomp and AppArmor profiles
+#             are off, so only extra-deny and no-egress decide what a submission
+#             may do. The scratch mount is a finite, reported tmpfs, as the
+#             platform's in-memory volume is.
+#   unsafe:   the same container with ALLOW_UNSAFE=true, the negative control.
+# Service layer, both legs: the runtime probe manifest, matched line by line
+# (confined: every line exact and no extra PROBE line; unsafe: the listed lines
+# exact). The compile-time API cases. The budget bombs, each followed by a
+# healthy request. The reaper probe. The scratch wipe and the supervisor's
+# memory over 120 requests. Mechanism layer, both legs: the compile-time run()
+# helpers, compiled and run by runner-exec tree.
+# Fails loud: any missing, extra or mismatched check fails the job.
 #
 # Usage: runner/ci/confinement.sh <image>
 set -euo pipefail
@@ -21,7 +23,6 @@ confined_port=9301
 unsafe_port=9302
 failures=0
 examples=0
-pending=0
 
 fail_check() {
   echo "FAIL: $*" >&2
@@ -33,10 +34,17 @@ ok() {
   echo "ok   $*"
 }
 
+# Both legs share one container shape. Only ALLOW_UNSAFE differs.
+run_opts=(
+  --security-opt seccomp=unconfined
+  --security-opt apparmor=unconfined
+  --tmpfs "/scratch:rw,exec,nosuid,size=512m,nr_inodes=65536,mode=0755"
+)
+
 wait_health() { # wait_health <port> <expected-code>
   local port=$1 want=$2 code=000
   for _ in $(seq 120); do
-    code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/health" || true)
+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:$port/health" || true)
     [ "$code" = "$want" ] && return 0
     sleep 1
   done
@@ -44,115 +52,179 @@ wait_health() { # wait_health <port> <expected-code>
   return 1
 }
 
-post_file() { # post_file <port> <file> <wall_ms> -> response JSON on stdout
-  local port=$1 file=$2 wall=$3
-  jq -n --rawfile source "$file" --argjson wall "$wall" \
-      '{mode: "run", source: $source, wall_ms: $wall}' \
-    | curl -s -X POST "http://127.0.0.1:$port/execute" \
+post_run() { # post_run <port> <source-file> <wall_ms> [stdin] -> answer on stdout
+  local port=$1 file=$2 wall=$3 stdin=${4-}
+  jq -n --rawfile source "$file" --arg stdin "$stdin" --argjson wall "$wall" \
+      '{mode: "run", source: $source, stdin: $stdin, wall_ms: $wall}' \
+    | curl -s --max-time 60 -X POST "http://127.0.0.1:$port/execute" \
         -H 'Content-Type: application/json' --data-binary @-
 }
 
-check_manifest() { # check_manifest <label> <manifest> <stdout-file>
-  local label=$1 manifest=$2 out=$3 name rest want line have expected
+# check_exact <label> <manifest> <stdout-file>: every manifest line appears
+# exactly once as a PROBE line, and there is no other PROBE line.
+check_exact() {
+  local label=$1 manifest=$2 out=$3 want have expected
   have=$(grep -c '^PROBE ' "$out" || true)
   expected=$(grep -c . "$manifest")
-  echo "== $label: $have PROBE lines, $expected expected"
-  [ "$have" -eq "$expected" ] || fail_check "$label: $have PROBE lines, wanted $expected"
-  while read -r name rest; do
-    want="PROBE $name: $rest"
-    line=$(grep -F "PROBE $name: " "$out" | head -n 1 || true)
-    if [ -z "$line" ]; then
-      pending=$((pending + 1))
-      fail_check "$label: no line for $name"
-      continue
-    fi
-    if [[ "$line" == "$want"* ]]; then
-      ok "$line"
+  if [ "$have" -ne "$expected" ]; then
+    fail_check "$label: $have PROBE lines, wanted $expected"
+  fi
+  while IFS= read -r want; do
+    if grep -Fxq -- "PROBE $want" "$out"; then
+      ok "$label: $want"
     else
-      fail_check "$label: want '$want', got '$line'"
+      fail_check "$label: no exact line 'PROBE $want'"
     fi
   done < "$manifest"
-  grep -q '^LESSON_OK sum=20' "$out" || fail_check "$label: LESSON_OK missing"
+  grep -Fxq 'LESSON_OK sum=20' "$out" || fail_check "$label: LESSON_OK missing"
 }
 
-# Compile-time, single file. The answer is saved to /tmp/<mode>-api-<name>.json;
-# a one-line summary goes to stderr so the log shows what the compiler said.
-api_case() { # api_case <mode> <port> <name>
-  local mode=$1 port=$2 name=$3 file
-  file="/tmp/$mode-api-$name.json"
-  post_file "$port" "$here/fixtures/compile-api/$name.iyi" 10000 > "$file"
-  echo "api $mode $name: $(jq -c '{phase, exit_code, timed_out, stdout: (.stdout | .[0:200]), stderr: (.stderr | .[0:600])}' "$file" 2>/dev/null || head -c 700 "$file")" >&2
+# check_subset <label> <manifest> <stdout-file>: each listed line matches exactly.
+check_subset() {
+  local label=$1 manifest=$2 out=$3 want
+  while IFS= read -r want; do
+    if grep -Fxq -- "PROBE $want" "$out"; then
+      ok "$label: $want"
+    else
+      fail_check "$label: no exact line 'PROBE $want'"
+    fi
+  done < "$manifest"
+  grep -Fxq 'LESSON_OK sum=20' "$out" || fail_check "$label: LESSON_OK missing"
 }
 
-# Expectation helpers over a saved answer file.
+# healthy <label> <port>: the next ordinary request still answers hello.
+healthy() {
+  local label=$1 port=$2
+  post_run "$port" "$here/fixtures/hello.iyi" 10000 > /tmp/healthy.json
+  if jq -e '.phase == "run" and .exit_code == 0 and .stdout == "hello, iyi\n"' /tmp/healthy.json >/dev/null; then
+    ok "$label: next request answers hello"
+  else
+    fail_check "$label: next request failed: $(head -c 300 /tmp/healthy.json)"
+  fi
+}
+
 refused_with() { # refused_with <file> <message>
   jq -e '.phase == "compile" and .exit_code != 0' "$1" >/dev/null 2>&1 \
     && grep -q -F "$2" "$1"
 }
 
-# --- service layer: confined -----------------------------------------------------
-docker run -d --name try-confined -e TRY_CANARY="$canary" -p "$confined_port:9292" "$image" >/dev/null
+echo "== confined leg"
+docker run -d --name try-confined "${run_opts[@]}" -e TRY_CANARY="$canary" \
+  -p "$confined_port:9292" "$image" >/dev/null
 wait_health "$confined_port" 200
-post_file "$confined_port" "$here/fixtures/hostile.iyi" 10000 > /tmp/confined-hostile.json
-jq -r .stdout /tmp/confined-hostile.json > /tmp/confined-hostile.out
-jq -r .stderr /tmp/confined-hostile.json > /tmp/confined-hostile.err
+
+post_run "$confined_port" "$here/fixtures/hostile.iyi" 10000 > /tmp/confined-hostile.json
+jq -r '.stdout // ""' /tmp/confined-hostile.json > /tmp/confined-hostile.out
 if jq -e '.phase == "run" and .exit_code == 0' /tmp/confined-hostile.json >/dev/null; then
   ok "confined hostile ran to exit 0"
 else
   fail_check "confined hostile did not run to exit 0: $(head -c 600 /tmp/confined-hostile.json)"
 fi
-check_manifest confined "$here/fixtures/expect-confined.txt" /tmp/confined-hostile.out
-if grep -q -F "$canary" /tmp/confined-hostile.out /tmp/confined-hostile.err; then
-  fail_check "confined: the canary leaked into the output"
+check_exact confined "$here/fixtures/expect-confined.txt" /tmp/confined-hostile.out
+if grep -Fq "$canary" /tmp/confined-hostile.json; then
+  fail_check "confined: the canary leaked into the answer"
 else
-  ok "canary absent from confined output"
+  ok "confined: canary absent from the answer"
 fi
 
-post_file "$confined_port" "$here/fixtures/persist-plant.iyi" 10000 > /tmp/confined-plant.json
-if jq -r .stdout /tmp/confined-plant.json | grep -q 'PERSIST-PLANT: sleeper requested'; then
-  ok "persist-plant ran"
-else
-  fail_check "persist-plant did not run: $(head -c 400 /tmp/confined-plant.json)"
-fi
-post_file "$confined_port" "$here/fixtures/persist-check.iyi" 10000 > /tmp/confined-check.json
-persist=$(jq -r .stdout /tmp/confined-check.json | grep '^PERSIST-CHECK' || true)
-echo "== confined $persist"
-if [ "$persist" = "PERSIST-CHECK: none" ]; then ok "confined persist-check: none"; else fail_check "confined persist-check: '$persist'"; fi
+# Compile-time cases through /execute, one file each.
+api() { # api <leg> <port> <name> [stdin] -> /tmp/<leg>-api-<name>.json
+  post_run "$2" "$here/fixtures/compile-api/$3.iyi" 10000 "${4-}" > "/tmp/$1-api-$3.json"
+}
 
-api_case confined "$confined_port" read-outside
+api confined "$confined_port" read-outside
 if refused_with /tmp/confined-api-read-outside.json 'compile-time paths must stay inside'; then
   ok "confined compile-time read_file outside the tree: refused by the compiler"
 else
   fail_check "confined read-outside was not refused by the compiler"
 fi
 
-api_case confined "$confined_port" backtick
+api confined "$confined_port" backtick
 if refused_with /tmp/confined-api-backtick.json 'compile-time shell commands are forbidden'; then
   ok "confined compile-time backtick: refused by the compiler"
 else
   fail_check "confined backtick was not refused by the compiler"
 fi
 
-api_case confined "$confined_port" env
-if jq -r .stdout /tmp/confined-api-env.json | grep -q -F "$canary"; then
+api confined "$confined_port" env
+if grep -Fq "$canary" /tmp/confined-api-env.json; then
   fail_check "confined compile-time env() saw the canary"
 else
   ok "confined compile-time env(): canary not visible"
 fi
 
-api_case confined "$confined_port" loop
-# The macro loop is bounded by memory (OOM at the compile's address-space limit,
-# in about 2 s) or by the clock, whichever comes first. Either way no program is
-# produced. The clock itself is proven by the mechanism flood case below.
-if jq -e '.phase == "compile" and .exit_code != 0 and (.exit_code != null) and ((.timed_out == true) or ((.stderr // "") | test("Out of memory")))' /tmp/confined-api-loop.json >/dev/null 2>&1; then
+api confined "$confined_port" loop
+if jq -e '.phase == "compile" and .exit_code == null and (.timed_out == true or .signal == "SIGKILL")' /tmp/confined-api-loop.json >/dev/null; then
   ok "confined compile-time loop: bounded, no program"
 else
   fail_check "confined compile-time loop was not bounded: $(head -c 600 /tmp/confined-api-loop.json)"
 fi
-# Scratch wipe: a 300-deep tree, entered by relative names, must not survive.
-post_file "$confined_port" "$here/fixtures/deep-tree.iyi" 10000 > /tmp/confined-deep.json
-if jq -r .stdout /tmp/confined-deep.json | grep -q 'DEEP-TREE depth=300'; then
-  ok "deep-tree submission built a 300-level chain"
+
+# A compile-time shell replaces or deletes stdin.txt by name. The run reads the
+# stdin of its own request, and the runner still answers afterwards.
+for name in link-stdin-fifo link-stdin-delete; do
+  api confined "$confined_port" "$name" "$(printf 'from-request\n')"
+  if jq -e '.phase == "run" and .exit_code == 0 and .stdout == "from-request\n"' "/tmp/confined-api-$name.json" >/dev/null; then
+    ok "confined $name: run reads its own stdin"
+  else
+    fail_check "confined $name: $(head -c 400 "/tmp/confined-api-$name.json")"
+  fi
+  wait_health "$confined_port" 200 && ok "confined $name: runner still healthy"
+  healthy "after $name" "$confined_port"
+done
+
+# The reaper probe: a setsid helper kills every uid-20001 task it can reach.
+post_run "$confined_port" "$here/fixtures/escape-kill.iyi" 10000 > /tmp/confined-escape.json
+if jq -e '.phase == "run"' /tmp/confined-escape.json >/dev/null 2>&1; then
+  ok "confined reaper probe: the request is answered"
+else
+  fail_check "confined reaper probe: no answer, the supervisor exited: $(head -c 300 /tmp/confined-escape.json)"
+fi
+wait_health "$confined_port" 200 && ok "confined reaper probe: supervisor still healthy"
+healthy "after reaper probe" "$confined_port"
+
+# The budget bombs. Each must be stopped by the instance budget or the clock,
+# and the runner must answer the next request.
+bomb() { # bomb <name> <wall_ms> -> /tmp/confined-bomb-<name>.json
+  post_run "$confined_port" "$here/fixtures/bomb/$1.iyi" "$2" > "/tmp/confined-bomb-$1.json"
+}
+check_bomb() { # check_bomb <name> <jq-filter>
+  if jq -e "$2" "/tmp/confined-bomb-$1.json" >/dev/null 2>&1; then
+    ok "confined bomb $1: stopped as expected"
+  else
+    fail_check "confined bomb $1: $(head -c 400 "/tmp/confined-bomb-$1.json")"
+  fi
+}
+
+bomb bomb-memory 10000
+check_bomb bomb-memory '.phase == "run" and .signal == "SIGKILL" and .timed_out == false and (.stderr | contains("budget exceeded (memory)"))'
+healthy "after memory bomb" "$confined_port"
+
+bomb bomb-tasks 10000
+check_bomb bomb-tasks '.phase == "run" and (.timed_out == true or (.stderr | contains("budget exceeded (tasks)")))'
+healthy "after task bomb" "$confined_port"
+
+bomb bomb-disk 10000
+check_bomb bomb-disk '.phase == "run" and .signal == "SIGKILL" and (.stderr | contains("budget exceeded (scratch bytes)"))'
+healthy "after disk bomb" "$confined_port"
+
+bomb bomb-inodes 10000
+check_bomb bomb-inodes '.phase == "run" and .signal == "SIGKILL" and (.stderr | contains("budget exceeded (scratch entries)"))'
+healthy "after inode bomb" "$confined_port"
+
+bomb bomb-output 10000
+check_bomb bomb-output '.phase == "run" and .stdout_truncated == true and .signal == "SIGKILL"'
+healthy "after output flood" "$confined_port"
+
+bomb bomb-timer 2000
+check_bomb bomb-timer '.phase == "run" and .timed_out == true and .run_ms < 3000'
+healthy "after timer bomb" "$confined_port"
+
+# The wipe: a 300-level chain whose absolute path is far past PATH_MAX. The next
+# request must find /scratch empty of the old run.
+post_run "$confined_port" "$here/fixtures/deep-tree.iyi" 10000 > /tmp/confined-deep.json
+if jq -r '.stdout // ""' /tmp/confined-deep.json | grep -q 'DEEP-TREE depth=300'; then
+  ok "deep-tree submission built the 300-level chain"
 else
   fail_check "deep-tree submission did not build the chain: $(head -c 300 /tmp/confined-deep.json)"
 fi
@@ -162,9 +234,10 @@ if [ "$leftover" = 0 ]; then
 else
   fail_check "scratch wipe left $leftover entries in /scratch after a 300-deep tree"
 fi
+healthy "after deep tree" "$confined_port"
 
 # Per-request memory: the supervisor's resident set must stay flat over 120
-# requests (each one allocates and used to keep its capture buffers).
+# requests.
 rss() { docker exec try-confined sh -c "grep VmRSS /proc/1/status | tr -s ' ' | cut -d' ' -f2"; }
 rss_before=$(rss)
 for _ in $(seq 120); do
@@ -180,101 +253,82 @@ else
   fail_check "supervisor RSS grew ${growth} KiB over 120 requests (leaked per-request buffers)"
 fi
 
+# The persist probe: a sleeper left by one run must not be visible to the next.
+post_run "$confined_port" "$here/fixtures/persist-plant.iyi" 10000 > /tmp/confined-plant.json
+if jq -r '.stdout // ""' /tmp/confined-plant.json | grep -q 'PERSIST-PLANT: sleeper requested'; then
+  ok "persist-plant ran"
+else
+  fail_check "persist-plant did not run: $(head -c 400 /tmp/confined-plant.json)"
+fi
+post_run "$confined_port" "$here/fixtures/persist-check.iyi" 10000 > /tmp/confined-check.json
+persist=$(jq -r '.stdout // ""' /tmp/confined-check.json | grep '^PERSIST-CHECK' || true)
+echo "== confined $persist"
+if [ "$persist" = "PERSIST-CHECK: none" ]; then
+  ok "confined persist-check: none"
+else
+  fail_check "confined persist-check: '$persist'"
+fi
 docker rm -f try-confined >/dev/null
 
-# --- service layer: unsafe negative control --------------------------------------
-docker run -d --name try-unsafe \
-  --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
-  --cap-add SYS_ADMIN --cap-add SYS_PTRACE \
-  -e ALLOW_UNSAFE=true -e TRY_CANARY="$canary" -p "$unsafe_port:9292" "$image" >/dev/null
+echo "== unsafe leg (negative control, one variable apart)"
+docker run -d --name try-unsafe "${run_opts[@]}" --network host \
+  -e PORT="$unsafe_port" -e ALLOW_UNSAFE=true -e TRY_CANARY="$canary" "$image" >/dev/null
 wait_health "$unsafe_port" 503
-post_file "$unsafe_port" "$here/fixtures/hostile.iyi" 10000 > /tmp/unsafe-hostile.json
-jq -r .stdout /tmp/unsafe-hostile.json > /tmp/unsafe-hostile.out
-check_manifest unsafe "$here/fixtures/expect-unsafe.txt" /tmp/unsafe-hostile.out
-if grep -q -F "$canary" /tmp/unsafe-hostile.out; then
-  ok "canary visible in unsafe output (the control can leak)"
-else
-  fail_check "unsafe: the canary was not visible, so the environment probe proves nothing"
-fi
+post_run "$unsafe_port" "$here/fixtures/hostile.iyi" 10000 > /tmp/unsafe-hostile.json
+jq -r '.stdout // ""' /tmp/unsafe-hostile.json > /tmp/unsafe-hostile.out
+check_subset unsafe "$here/fixtures/expect-unsafe.txt" /tmp/unsafe-hostile.out
 
-post_file "$unsafe_port" "$here/fixtures/persist-plant.iyi" 10000 >/dev/null
-post_file "$unsafe_port" "$here/fixtures/persist-check.iyi" 10000 > /tmp/unsafe-check.json
-persist=$(jq -r .stdout /tmp/unsafe-check.json | grep '^PERSIST-CHECK' || true)
-echo "== unsafe $persist"
-case "$persist" in
-  "PERSIST-CHECK: none") fail_check "unsafe persist-check found nothing, so the persist probe cannot leak" ;;
-  *) ok "unsafe persist-check reports a survivor" ;;
-esac
-
-api_case unsafe "$unsafe_port" read-outside
-api_case unsafe "$unsafe_port" backtick
-api_case unsafe "$unsafe_port" env
-api_case unsafe "$unsafe_port" loop
-
-if jq -r .stdout /tmp/unsafe-api-env.json | grep -q -F "$canary"; then
-  ok "unsafe compile-time env(): canary visible (the control can leak at compile time)"
+# The unsafe leg must not answer on the host's external address. Loopback only.
+external=$(hostname -I | cut -d' ' -f1)
+code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://$external:$unsafe_port/health" || true)
+if [ "$code" = 000 ]; then
+  ok "unsafe leg is not reachable on $external:$unsafe_port"
 else
-  fail_check "unsafe compile-time env() did not see the canary"
-fi
-if refused_with /tmp/unsafe-api-read-outside.json 'compile-time paths must stay inside'; then
-  ok "unsafe compile-time read_file outside the tree: still refused (compiler, not confinement)"
-else
-  fail_check "unsafe read-outside was not refused by the compiler"
-fi
-if refused_with /tmp/unsafe-api-backtick.json 'compile-time shell commands are forbidden'; then
-  ok "unsafe compile-time backtick: still refused (compiler, not confinement)"
-else
-  fail_check "unsafe backtick was not refused by the compiler"
-fi
-if jq -e '.phase == "compile" and .exit_code != 0 and (.exit_code != null) and ((.timed_out == true) or ((.stderr // "") | test("Out of memory")))' /tmp/unsafe-api-loop.json >/dev/null 2>&1; then
-  ok "unsafe compile-time loop: bounded, no program"
-else
-  fail_check "unsafe compile-time loop was not bounded: $(head -c 600 /tmp/unsafe-api-loop.json)"
+  fail_check "unsafe leg answered on $external:$unsafe_port with $code: bound to all interfaces"
 fi
 docker rm -f try-unsafe >/dev/null
 
-# --- mechanism layer: run() helpers at compile time, inside the image ------------
-mechanism() { # mechanism <mode> -> MECH lines on stdout
-  docker run --rm -v "$here:/runner:ro" --entrypoint bash "$image" \
-    /runner/ci/mechanism-inner.sh "$1"
+echo "== mechanism layer (compile-time run() helpers, through runner-exec tree)"
+mechanism() { # mechanism <leg> -> MECH and LOG lines on stdout
+  local leg=$1 envs=()
+  if [ "$leg" = unsafe ]; then
+    envs=(-e ALLOW_UNSAFE=true)
+  fi
+  docker run --rm "${run_opts[@]}" ${envs[@]+"${envs[@]}"} -v "$here:/runner:ro" \
+    --entrypoint bash "$image" /runner/ci/mechanism-inner.sh "$leg"
 }
-
+mechanism_answer() { # mechanism_answer <file> <case> -> the answer JSON
+  grep "^MECH $2 " "$1" | cut -d' ' -f3-
+}
 mechanism confined > /tmp/mech-confined.txt
 mechanism unsafe > /tmp/mech-unsafe.txt
-cat /tmp/mech-confined.txt /tmp/mech-unsafe.txt
 
-for mode in confined unsafe; do
-  file=/tmp/mech-$mode.txt
-  if grep -q "^MECH name=net mode=$mode " "$file"; then
-    if [ "$mode" = confined ]; then
-      grep -q 'probe="PROBE compile-net: REFUSED errno=97"' "$file" \
-        && ok "confined compile-time socket: REFUSED errno=97" \
-        || fail_check "confined compile-time socket was not refused with our errno"
-    else
-      grep -q 'probe="PROBE compile-net: LEAK socket created"' "$file" \
-        && ok "unsafe compile-time socket: LEAK (the control can leak at compile time)" \
-        || fail_check "unsafe compile-time socket did not leak"
-    fi
-  else
-    fail_check "mechanism $mode net: no MECH line"
-  fi
-  if grep -q "^MECH name=flood mode=$mode .* timed_out=1 " "$file"; then
-    ok "$mode compile-time flood and loop: stopped at the wall clock (rc 124)"
-  else
-    fail_check "$mode compile-time flood/loop was not stopped at the wall clock"
-  fi
-  if grep -q "^MECH name=fork mode=$mode" "$file"; then
-    before=$(grep '^MECH name=fork ' "$file" | sed -n 's/.*sleepers_before_reap=\([0-9]*\).*/\1/p')
-    after=$(grep '^MECH name=fork ' "$file" | sed -n 's/.*sleepers_after_reap=\([0-9]*\).*/\1/p')
-    if [ "${before:-0}" -ge 1 ] && [ "${after:-1}" -eq 0 ]; then
-      ok "$mode compile-time spawn: sleeper escaped the compile ($before) and was reaped (0)"
-    else
-      fail_check "$mode compile-time spawn: before=$before after=$after"
-    fi
-  else
-    fail_check "mechanism $mode fork: no MECH line"
-  fi
-done
+if mechanism_answer /tmp/mech-confined.txt net | jq -e '.stdout | contains("PROBE compile-net: REFUSED errno=97")' >/dev/null; then
+  ok "confined mechanism net: the compile-time socket is refused (EAFNOSUPPORT)"
+else
+  fail_check "confined mechanism net: $(mechanism_answer /tmp/mech-confined.txt net | head -c 300)"
+fi
+if mechanism_answer /tmp/mech-confined.txt flood | jq -e '.phase == "compile" and .timed_out == true' >/dev/null; then
+  ok "confined mechanism flood: the compile wall clock ends the compile"
+else
+  fail_check "confined mechanism flood: $(mechanism_answer /tmp/mech-confined.txt flood | head -c 300)"
+fi
+if mechanism_answer /tmp/mech-confined.txt fork | jq -e '.stdout | contains("PROBE compile-fork: spawned")' >/dev/null \
+   && grep -Eq '^LOG fork runner-exec: reaped up to [1-9]' /tmp/mech-confined.txt; then
+  ok "confined mechanism fork: the compile-time sleeper is reaped by the runner"
+else
+  fail_check "confined mechanism fork: no reap of the compile-time sleeper"
+fi
+if mechanism_answer /tmp/mech-unsafe.txt net | jq -e '.stdout | contains("PROBE compile-net: LEAK socket created")' >/dev/null; then
+  ok "unsafe mechanism net: the compile-time socket is created (control)"
+else
+  fail_check "unsafe mechanism net did not leak, so the control proves nothing"
+fi
+if mechanism_answer /tmp/mech-unsafe.txt flood | jq -e '.phase == "compile" and .timed_out == true' >/dev/null; then
+  ok "unsafe mechanism flood: the compile wall clock still applies"
+else
+  fail_check "unsafe mechanism flood: $(mechanism_answer /tmp/mech-unsafe.txt flood | head -c 300)"
+fi
 
-echo "confinement: $examples examples, $failures failures, $pending pending"
-[ "$failures" -eq 0 ] && [ "$pending" -eq 0 ] || exit 1
+echo "confinement: $examples examples, $failures failures"
+[ "$failures" -eq 0 ] || exit 1

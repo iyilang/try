@@ -1,0 +1,11 @@
+# Output flood. Writes one megabyte to stdout, sixteen times the 64 KiB capture
+# cap. The cap must truncate the stream and kill the session. Expected:
+# stdout_truncated true and signal SIGKILL.
+
+@[Unsafe("confinement probe")]
+lib LibBombOutput
+  fun system(command : UInt8*) : Int32
+end
+
+LibBombOutput.system("yes aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | head -c 1000000".to_unsafe)
+puts "BOMB-OUTPUT survived"

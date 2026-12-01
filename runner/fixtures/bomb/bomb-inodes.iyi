@@ -1,0 +1,12 @@
+# Inode bomb. Creates 30000 empty files. The entry budget (8192) must stop it
+# before the tree is large enough to make the wipe slow. The mount allows 65536
+# entries, so without the watchdog the loop would finish. Expected: signal
+# SIGKILL and the scratch-entries note in stderr.
+
+@[Unsafe("confinement probe")]
+lib LibBombInodes
+  fun system(command : UInt8*) : Int32
+end
+
+LibBombInodes.system("i=0; while [ $i -lt 30000 ]; do : > e$i; i=$((i+1)); done; echo BOMB-INODES-DONE".to_unsafe)
+puts "BOMB-INODES survived"
