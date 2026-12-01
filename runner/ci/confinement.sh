@@ -149,6 +149,37 @@ if jq -e '.phase == "compile" and .exit_code != 0 and (.exit_code != null) and (
 else
   fail_check "confined compile-time loop was not bounded: $(head -c 600 /tmp/confined-api-loop.json)"
 fi
+# Scratch wipe: a 300-deep tree, entered by relative names, must not survive.
+post_file "$confined_port" "$here/fixtures/deep-tree.iyi" 10000 > /tmp/confined-deep.json
+if jq -r .stdout /tmp/confined-deep.json | grep -q 'DEEP-TREE depth=300'; then
+  ok "deep-tree submission built a 300-level chain"
+else
+  fail_check "deep-tree submission did not build the chain: $(head -c 300 /tmp/confined-deep.json)"
+fi
+leftover=$(docker exec try-confined sh -c 'ls -A /scratch | wc -l' | tr -d ' ')
+if [ "$leftover" = 0 ]; then
+  ok "scratch wipe: /scratch empty after a 300-deep tree"
+else
+  fail_check "scratch wipe left $leftover entries in /scratch after a 300-deep tree"
+fi
+
+# Per-request memory: the supervisor's resident set must stay flat over 120
+# requests (each one allocates and used to keep its capture buffers).
+rss() { docker exec try-confined sh -c "grep VmRSS /proc/1/status | tr -s ' ' | cut -d' ' -f2"; }
+rss_before=$(rss)
+for _ in $(seq 120); do
+  jq -n '{mode: "run", source: "puts 1\n", wall_ms: 10000}' \
+    | curl -s -o /dev/null -X POST "http://127.0.0.1:$confined_port/execute" \
+        -H 'Content-Type: application/json' --data-binary @-
+done
+rss_after=$(rss)
+growth=$((rss_after - rss_before))
+if [ "$growth" -lt 8192 ]; then
+  ok "supervisor RSS flat over 120 requests (grew ${growth} KiB)"
+else
+  fail_check "supervisor RSS grew ${growth} KiB over 120 requests (leaked per-request buffers)"
+fi
+
 docker rm -f try-confined >/dev/null
 
 # --- service layer: unsafe negative control --------------------------------------
