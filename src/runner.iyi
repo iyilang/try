@@ -49,6 +49,8 @@ end
 
 pub abstract class Runner
   abstract def execute(mode : String, source : String, stdin : String, wall_ms : Int32, timeout_ms : Int32) : RunnerReply | RunnerFailure
+  # Makes the credentials ready before a runner permit is taken. Nil when ready.
+  abstract def prepare : Nil | RunnerFailure
 end
 
 # A runner token is valid for about an hour; the front asks again well before.
@@ -106,6 +108,13 @@ pub class HttpRunner < Runner
     RunnerFailure.new("runner-failed", "the sandbox connection failed after the program was sent")
   end
 
+  def prepare : Nil | RunnerFailure
+    return nil if @auth != "metadata"
+    token = identity_token
+    return token if token.is_a?(RunnerFailure)
+    nil
+  end
+
   # An ID token from the metadata server, audience = the runner URL.
   def identity_token : String | RunnerFailure
     now = Time.utc.to_unix_ms
@@ -114,7 +123,8 @@ pub class HttpRunner < Runner
       return cached.value
     end
     url = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience=" + @url
-    answer = HTTP.get(url, {"Metadata-Flavor" => "Google"})
+    # A bounded request: the metadata server is a dependency that can stall.
+    answer = HTTP.request("GET", url, {"Metadata-Flavor" => "Google"}, "", redirects: 0, timeout_ms: 2000)
     if answer.is_a?(Response)
       minted = answer.as(Response)
       if minted.status == 200 && !minted.body.empty?

@@ -85,6 +85,8 @@ jobs:
         run: |
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18431/api/v1/run -H 'Content-Type: text/plain' --data 'puts 1')" = 415
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18431/api/v1/run -H 'Content-Type: application/json' -d '{"source":')" = 400
+      - name: Path canary never reaches the front's log
+        run: curl -s -o /dev/null "http://127.0.0.1:18431/CANARY-7f3a-path" || true
       - name: Front log never contains the source
         run: '! grep -q "CANARY-7f3a" front.log'
 

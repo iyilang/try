@@ -5,7 +5,7 @@ import src/content::{load_pages, render_path, wants_markdown?, api_body, llms_tx
 import src/problem::{problem_codes}
 import src/explain::{apply_edit, SpecIndex}
 import src/service::{COMPILER}
-import src/explain::{apply_edit, SpecIndex, SpecSection}
+import src/explain::{apply_edit, enrich, SpecIndex, SpecSection}
 BASE = "https://iyi-try.web.app"
 OPENAPI = File.read("openapi/openapi.json")
 PAGES = load_pages("content", api_body(OPENAPI), COMPILER)
@@ -76,3 +76,23 @@ assert section.nil? == false
 assert section.as(SpecSection).title == "Unsafe code"
 assert section.as(SpecSection).excerpt == "A module that handles raw memory says so."
 assert section.as(SpecSection).url == "https://github.com/iyilang/iyi/blob/v0.22.0/SPEC.md"
+
+# Explain's output is bounded in total bytes: 300 editable diagnostics against a
+# 10 KiB source get only as many whole copies of the source as the byte cap allows.
+body = ""
+k = 0
+while k < 1280
+  body = body + "abcdefgh"
+  k += 1
+end
+entries = [] of String
+e = 0
+while e < 300
+  entries << "{\"file\":\"main.iyi\",\"line\":1,\"column\":1,\"size\":1,\"message\":\"m\",\"spec\":null,\"suggested_edit\":{\"file\":\"main.iyi\",\"line\":1,\"column\":1,\"size\":1,\"replacement\":\"x\"}}"
+  e += 1
+end
+explained = enrich("[" + entries.join(",") + "]", body, SpecIndex.new("/nonexistent", "0.22.0"))
+copies = explained.split("\"fixed_source\":\"").size - 1
+assert copies <= 52
+assert copies >= 1
+assert explained.size < 600000

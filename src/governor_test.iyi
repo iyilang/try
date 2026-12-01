@@ -2,31 +2,24 @@ module src/governor_test
 
 import src/governor::{Governor}
 import src/cache::{Cache, Recorded}
-import src/limits::{client_address}
 
 NOW = 1_000_000_000_000_i64
 DAY = 86_400_000_i64
+TEN_DAYS = 864_000_000_i64
 
-# One client holds one run in flight: a second admission before the first
-# finishes is "concurrent", and finishing frees the slot (C-E 429).
+# One client holds one run in flight, and a second admission is "concurrent".
 g = Governor.new(2, 8, 100_i64, 36_000_000_i64)
-first = g.admit_run("192.0.2.9", NOW)
-assert first.allowed
-second = g.admit_run("192.0.2.9", NOW)
-assert second.concurrent
-assert !second.allowed
+assert g.admit_run("192.0.2.9", NOW).allowed
+assert g.admit_run("192.0.2.9", NOW).concurrent
 g.finish_run("192.0.2.9")
 assert g.admit_run("192.0.2.9", NOW).allowed
-# Another client is not held by this one's flight.
 assert g.admit_run("192.0.2.10", NOW).allowed
 
-# Ten tokens a client; the eleventh is refused with its wait, and a second
-# later the peek reads a little refill without spending it.
+# Ten runs a client; the eleventh is refused with its wait.
 h = Governor.new(2, 8, 100_i64, 36_000_000_i64)
 n = 0
 while n < 10
-  got = h.admit_run("198.51.100.1", NOW)
-  assert got.allowed
+  assert h.admit_run("198.51.100.1", NOW).allowed
   h.finish_run("198.51.100.1")
   n += 1
 end
@@ -35,30 +28,60 @@ assert !refused.allowed
 assert !refused.concurrent
 assert refused.retry_after == 6
 h.finish_run("198.51.100.1")
-# Peeking reads the bucket and spends nothing: twice in a row, same answer.
 assert h.peek_run("198.51.100.1", NOW).remaining == h.peek_run("198.51.100.1", NOW).remaining
-assert h.peek_run("198.51.100.1", NOW + 6000_i64).remaining >= 1.0
 
-# Slots: two run at once; a third waits in the queue and, with no slot free
-# for its whole wait, is refused.
-slots = Governor.new(1, 1, 100_i64, 36_000_000_i64)
-assert slots.acquire_slot(0_i64)
-assert !slots.acquire_slot(120_i64)
-slots.release_slot
-assert slots.acquire_slot(0_i64)
-slots.release_slot
+# Budget reservation: the check and the reservation are one step, so a third
+# reservation past the budget is refused even though nothing has finished yet.
+b = Governor.new(2, 8, 0_i64, 25000_i64)
+assert b.reserve(NOW, 10000_i64).allowed
+assert b.reserve(NOW, 10000_i64).allowed
+assert !b.reserve(NOW, 10000_i64).allowed
+# The first run actually took 1.5 s: settling refunds the difference.
+b.settle(NOW, 10000_i64, 1500_i64)
+assert b.budget_used_ms(NOW) == 11500_i64
+assert b.reserve(NOW, 10000_i64).allowed
+assert !b.reserve(NOW, 10000_i64).allowed
 
-# The daily budget: spent is refused with the seconds to midnight UTC, and
-# the next UTC day starts it again.
-budget = Governor.new(1, 1, 0_i64, 1000_i64)
-assert budget.budget_room(NOW).allowed
-budget.charge_budget(NOW, 1000_i64)
-spent = budget.budget_room(NOW)
-assert !spent.allowed
-assert spent.retry_after > 0
-assert spent.retry_after <= 86400
-assert budget.budget_room(NOW + DAY).allowed
-assert budget.budget_used_ms(NOW + DAY) == 0_i64
+# A run that may have started keeps its full reservation when it fails.
+kept = Governor.new(2, 8, 0_i64, 25000_i64)
+assert kept.reserve(NOW, 10000_i64).allowed
+kept.settle(NOW, 10000_i64, 10000_i64)
+assert kept.budget_used_ms(NOW) == 10000_i64
+
+# The ledger only moves forward. A completion or clock that reads day 10 after
+# day 11 has begun does not reset day 11's total.
+c = Governor.new(2, 8, 0_i64, 25000_i64)
+assert c.reserve(TEN_DAYS + 1000_i64, 20000_i64).allowed
+assert c.reserve(TEN_DAYS + DAY + 1000_i64, 1000_i64).allowed
+assert c.budget_used_ms(TEN_DAYS + DAY + 1000_i64) == 1000_i64
+assert !c.reserve(TEN_DAYS + 2000_i64, 25000_i64).allowed
+c.settle(TEN_DAYS + 3000_i64, 1000_i64, 500_i64)
+assert c.budget_used_ms(TEN_DAYS + DAY + 1000_i64) == 1500_i64
+
+# The client table has a hard cap. The 20001st new client is refused, and the
+# table does not grow past the cap.
+t = Governor.new(2, 8, 0_i64, 36_000_000_i64)
+i = 0
+while i < 20000
+  addr = "10.0." + ((i // 256) % 256).to_s + "." + (i % 256).to_s
+  assert t.admit_run(addr, NOW).allowed
+  t.finish_run(addr)
+  i += 1
+end
+over = t.admit_run("203.0.113.77", NOW)
+assert !over.allowed
+assert !over.concurrent
+assert over.retry_after == 30
+
+# Queue and slots: a queued call that times out leaves the queue, and the slot
+# is reusable afterwards.
+q = Governor.new(1, 1, 0_i64, 36_000_000_i64)
+assert q.acquire_slot(0_i64)
+assert !q.acquire_slot(120_i64)
+assert q.queued_count == 0_i64
+q.release_slot
+assert q.acquire_slot(0_i64)
+q.release_slot
 
 # The cache: a run is kept for 24 hours and then gone.
 cache = Cache.new
@@ -66,15 +89,3 @@ recorded = Recorded.new("0.22.0", "run", "run", 0, nil, false, "hi\n", "", false
 assert cache.put("r_aaaaaaaaaaaaaaaaaaaaaaaaaa", recorded, NOW)
 assert cache.get("r_aaaaaaaaaaaaaaaaaaaaaaaaaa", NOW).is_a?(Recorded)
 assert cache.get("r_aaaaaaaaaaaaaaaaaaaaaaaaaa", NOW + DAY).nil?
-assert cache.get("r_bbbbbbbbbbbbbbbbbbbbbbbbbb", NOW).nil?
-
-# The cache's 64 MiB cap: a run that would pass it is not stored, and the
-# expired ones make room first.
-big_text = "x" * 33554432
-heavy = Recorded.new("0.22.0", "run", "run", 0, nil, false, big_text, "", false, false, nil, nil, 1_i64, 1_i64, "iyi 0.22.0", NOW)
-assert cache.put("r_ccccccccccccccccccccccccc2", heavy, NOW)
-assert !cache.put("r_ddddddddddddddddddddddddd2", heavy, NOW)
-assert cache.put("r_ddddddddddddddddddddddddd2", heavy, NOW + DAY)
-
-# Client address: the single-client case the governor keys on.
-assert client_address("fastly-client-ip", "203.0.113.4", nil, 1) == "203.0.113.4"

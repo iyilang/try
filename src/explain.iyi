@@ -108,22 +108,31 @@ pub def apply_edit(source : String, line : Int32, column : Int32, size : Int32, 
   String.new(bytes, 0, start) + replacement + String.new(bytes, finish, bytes.size - finish)
 end
 
-# The diagnostics array as explain returns it, as JSON text.
+# Explain answers at most MAX_DIAGNOSTICS diagnostics. Each fixed_source is a
+# whole copy of the submission, so copies are bounded in total bytes too: the
+# first MAX_FIXED_BYTES // size of source get one, the rest answer with the
+# compiler's edit and no copy.
+MAX_DIAGNOSTICS = 100
+MAX_FIXED_BYTES = 524288
+
 pub def enrich(diagnostics : String?, source : String, index : SpecIndex) : String
   items = diagnostics ? JSON.parse?(diagnostics) : nil
   list = items ? items.as_a? : nil
+  entries = list || ([] of Any)
+  shown = entries.size < MAX_DIAGNOSTICS ? entries.size : MAX_DIAGNOSTICS
+  fixes = source.bytesize > 0 ? MAX_FIXED_BYTES // source.bytesize : MAX_DIAGNOSTICS
   JSON.build do |json|
     json.array do
-      (list || [] of Any).each do |entry|
-        found = entry.as_h?
+      shown.times do |i|
+        found = entries[i].as_h?
         next if found.nil?
-        enrich_one(json, found, source, index)
+        enrich_one(json, found, source, index, i < fixes)
       end
     end
   end
 end
 
-def enrich_one(json : Builder, found : Hash(String, Any), source : String, index : SpecIndex) : Nil
+def enrich_one(json : Builder, found : Hash(String, Any), source : String, index : SpecIndex, with_fix : Bool) : Nil
   json.object do
     json.field("file", "main.iyi")
     json.field("line", i32_of(found, "line") || 0)
@@ -159,7 +168,11 @@ def enrich_one(json : Builder, found : Hash(String, Any), source : String, index
           json.field("replacement", replacement)
         end
       end
-      json.field("fixed_source", apply_edit(source, line, column, size, replacement))
+      if with_fix
+        json.field("fixed_source", apply_edit(source, line, column, size, replacement))
+      else
+        json.field("fixed_source", nil)
+      end
     else
       json.field("suggested_edit", nil)
       json.field("fixed_source", nil)

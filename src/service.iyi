@@ -8,27 +8,30 @@ import src/request::{RunRequest, Expectation}
 import src/cache::{Cache, Recorded}
 import src/cache_key::{result_id}
 import src/governor::{Governor, ClientVerdict}
+import src/limits::{bucket_key}
 import src/runner::{Runner, RunnerReply, RunnerFailure}
 import src/explain::{SpecIndex, enrich}
 
 # The API's run, check, format and explain path (contract C-A, C-E).
 #
 # Order for every POST, and why:
-#   1. the client's token and in-flight slot (per client, fairness)
-#   2. the cache, so a repeat costs no runner time
-#   3. the day's budget (global, cost)
-#   4. a runner slot, waiting at most 8 s in a queue of 8 (global, cost)
-#   5. one runner call, never retried
-# The whole request answers within the 25 s front deadline, under Hosting's
-# 60 s limit. The deadline runs on the monotonic clock.
+#   1. the client's token and in-flight claim (fairness; released by defer)
+#   2. the cache, scoped to the client, so a repeat costs no runner time
+#   3. credentials, minted before any runner permit is taken
+#   4. the day's runner time, reserved before the work is queued or sent
+#   5. a runner permit, waiting at most 8 s in a queue of 8
+#   6. one runner call, never retried, with the time left on the 25 s deadline
+#   7. settlement: the reservation is charged for what may have run
 
 pub VERSION = "0.22.0"
 pub COMPILER = "iyi 0.22.0 (built on Crystal 1.22.0-dev [259a875] (2026-11-22))"
 pub WALL_MS = 10000
 pub OUTPUT_BYTES = 65536
-pub DEADLINE_MS = 25000_i64
-pub QUEUE_WAIT_MS = 8000_i64
-pub BUSY_RETRY_SECONDS = 8
+DEADLINE_MS = 25000_i64
+QUEUE_WAIT_MS = 8000_i64
+BUSY_RETRY_SECONDS = 8
+# One full wall clock is reserved for each dispatch, until the run settles it.
+RESERVE_MS = 10000_i64
 
 # Where a request's answer came from, ready to render.
 pub struct Answer
@@ -69,8 +72,8 @@ pub class Service
     @spec
   end
 
-  # Runs one POST for `mode` ("run", "check" or "format"). The client's
-  # in-flight claim is released on every path that took it.
+  # Runs one POST for `mode` ("run", "check" or "format"). The client's claim
+  # is released on every path out of run_admitted, including a panic.
   def perform(address : String, mode : String, request : RunRequest) : Answer | Problem
     started = Time.monotonic
     now = Time.utc.to_unix_ms
@@ -83,9 +86,8 @@ pub class Service
       log_outcome(mode, request.source, "rate-limited", nil, 0_i64, false, verdict.retry_after)
       return Problem.new("rate-limited", "this client has used its runs for now; the next one is in about " + verdict.retry_after.to_s + " seconds", verdict.retry_after)
     end
-    # Released however this returns, including by a panic in run_admitted.
     defer @governor.finish_run(address)
-    run_admitted(mode, request, started, now)
+    run_admitted(address, mode, request, started, now)
   end
 
   # Explain runs the check path, so its answers share the check cache.
@@ -93,10 +95,10 @@ pub class Service
     perform(address, "check", request)
   end
 
-  def run_admitted(mode : String, request : RunRequest, started : Span, now : Int64) : Answer | Problem
+  def run_admitted(address : String, mode : String, request : RunRequest, started : Span, now : Int64) : Answer | Problem
     version = request.version || VERSION
     return Problem.new("unsupported-version", "version " + version + " is not offered; see /api/v1/versions") unless version == VERSION
-    id = result_id(version, mode, request.source, request.stdin)
+    id = result_id(version, mode, request.source, request.stdin, bucket_key(address))
     unless request.fresh
       hit = @cache.get(id, now)
       if hit
@@ -104,24 +106,36 @@ pub class Service
         return Answer.new(hit, id, true, 0_i64, mode)
       end
     end
-    room = @governor.budget_room(now)
+    # Credentials are minted before a runner permit is taken, so a slow metadata
+    # service cannot hold runner capacity.
+    ready = @runner.prepare
+    if ready.is_a?(RunnerFailure)
+      failure = ready.as(RunnerFailure)
+      log_outcome(mode, request.source, failure.code, nil, 0_i64, false, 0)
+      return Problem.new(failure.code, failure.detail)
+    end
+    room = @governor.reserve(now, RESERVE_MS)
     unless room.allowed
       log_outcome(mode, request.source, "daily-budget-exhausted", nil, 0_i64, false, room.retry_after)
       return Problem.new("daily-budget-exhausted", "the day's sandbox time is spent; it renews at midnight UTC", room.retry_after)
     end
     remaining = remaining_ms(started)
     if remaining < 1000
+      @governor.settle(now, RESERVE_MS, 0_i64)
       return Problem.new("runner-timeout", "the request used its time before a sandbox was reached")
     end
     queue_wait = remaining < QUEUE_WAIT_MS ? remaining : QUEUE_WAIT_MS
     unless @governor.acquire_slot(queue_wait)
+      @governor.settle(now, RESERVE_MS, 0_i64)
       log_outcome(mode, request.source, "busy", nil, 0_i64, false, BUSY_RETRY_SECONDS)
       return Problem.new("busy", "every sandbox is in use and the queue is full; try again shortly", BUSY_RETRY_SECONDS)
     end
-    reply = @runner.execute(mode, request.source, request.stdin, WALL_MS, remaining_ms(started).to_i32)
-    @governor.release_slot
+    reply = dispatch(mode, request, started)
     if reply.is_a?(RunnerFailure)
       failure = reply.as(RunnerFailure)
+      # Nothing was sent when the runner was unreachable, so the reservation is
+      # refunded. Anything else may have started, so the reservation stays.
+      @governor.settle(now, RESERVE_MS, 0_i64) if failure.code == "runner-unavailable"
       log_outcome(mode, request.source, failure.code, nil, 0_i64, false, 0)
       return Problem.new(failure.code, failure.detail)
     end
@@ -129,10 +143,19 @@ pub class Service
     recorded = Recorded.new(version, mode, done.phase, done.exit_code, done.signal, done.timed_out,
       done.stdout, done.stderr, done.stdout_truncated, done.stderr_truncated, done.diagnostics,
       done.formatted, done.compile_ms, done.run_ms, done.compiler, now)
-    @governor.charge_budget(now, done.compile_ms + done.run_ms)
+    @governor.settle(now, RESERVE_MS, done.compile_ms + done.run_ms)
     @cache.put(id, recorded, now)
     log_outcome(mode, request.source, "ran", done.phase, done.run_ms, false, 0)
     Answer.new(recorded, id, false, elapsed_ms(started), mode)
+  end
+
+  # One runner call. The permit taken by acquire_slot is returned on every path
+  # out, including a panic inside the runner.
+  def dispatch(mode : String, request : RunRequest, started : Span) : RunnerReply | RunnerFailure
+    defer @governor.release_slot
+    left = remaining_ms(started)
+    return RunnerFailure.new("runner-timeout", "the request used its time in the queue") if left < 1000
+    @runner.execute(mode, request.source, request.stdin, WALL_MS, left.to_i32)
   end
 
   def remaining_ms(started : Span) : Int64
@@ -145,8 +168,8 @@ pub class Service
   end
 
   # One line per request: a hash prefix of the source, the mode, the outcome
-  # and the times. Source and stdin are not parameters here, so they cannot
-  # be written by this function.
+  # and the times. Source and stdin are not parameters here, so they cannot be
+  # written by this function.
   def log_outcome(mode : String, source : String, outcome : String, phase : String?, run_ms : Int64, cached : Bool, retry : Int32) : Nil
     line = JSON.build do |json|
       json.object do

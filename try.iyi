@@ -47,6 +47,13 @@ SERVICE = Service.new(
 # The body is read by the routes, so a malformed JSON body is answered as a
 # problem document, not by the framework's own message.
 config.reject_unreadable_body = false
+# The framework's own request log writes decoded paths, which include result ids,
+# so it is off. The front's sink logs no paths. Platform logs are not controlled here.
+config.logging = false
+# Bodies are buffered by the framework before any route runs, so the framework
+# cap is the real intake bound. It is set above the decoded limits (two 64 KiB
+# strings, escaped) and below anything that would make buffering a risk.
+config.max_request_body_size = 1048576
 
 # Every API route the index and the OpenAPI document both name. A test checks
 # that the document and this list describe the same routes.
@@ -98,6 +105,7 @@ end
 def run_post(env : Context, mode : String, explain : Bool) : String
   address = address_for(env)
   return send_problem(env, Problem.new("blocked", "this address is on the blocklist")) if blocked?(address)
+  rate_headers(env, address)
   parsed = parse_request(env.request.content_type, env.request.body)
   return send_problem(env, parsed.as(Problem)) if parsed.is_a?(Problem)
   request = parsed.as(RunRequest)
@@ -199,7 +207,6 @@ get "/api/v1/limits" do |env|
           json.field("runs_capacity", 10)
           json.field("refill_seconds", 6)
           json.field("in_flight", 1)
-          json.field("highlight_per_minute", 120)
         end
       end
       json.field("global") do
@@ -317,6 +324,7 @@ end
 get "/*path" do |env|
   raw = "/" + env.params.url["path"]
   if post_only_path?(raw)
+    env.response.headers["Allow"] = "POST"
     send_problem(env, Problem.new("method-not-allowed", "this endpoint takes POST"))
   elsif raw.starts_with?("/api/")
     send_problem(env, Problem.new("not-found", "there is no API route at that address"))

@@ -39,15 +39,24 @@ end
 pub def client_address(source : String, fastly : String?, forwarded : String?, hops : Int32) : String
   if source == "fastly-client-ip"
     value = fastly
-    return "unknown" if value.nil? || value.strip.empty?
-    return value.strip
+    return "unknown" if value.nil?
+    return canonical_ip(value)
   end
-  return "unknown" if forwarded.nil?
+  return "unknown" if forwarded.nil? || hops < 1
   entries = forwarded.split(',')
   index = entries.size - hops
   return "unknown" if index < 0
-  entry = entries[index].strip
-  entry.empty? ? "unknown" : entry
+  canonical_ip(entries[index])
+end
+
+# A literal IPv4 or IPv6 address, as written. Anything else is "unknown", so a
+# malformed or forged identity shares one fallback bucket instead of choosing
+# its own. Only the proxy boundary decides which header is trusted.
+pub def canonical_ip(raw : String) : String
+  text = raw.strip
+  return "unknown" if text.empty?
+  return text unless ipv4_bits(text).nil? && ipv6_hextets(text).nil?
+  "unknown"
 end
 
 # Hextets of an IPv6 address, or nil. A zone suffix is not accepted.

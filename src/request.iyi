@@ -10,7 +10,7 @@ import src/jsonx::{str_of, bool_of, i32_of, hash_of}
 
 MAX_TEXT_BYTES = 65536
 # The JSON around two maximal strings, with escaping, fits in this.
-MAX_BODY_BYTES = 262144
+MAX_BODY_BYTES = 1048576
 
 pub struct Expectation
   getter stdout : String?
