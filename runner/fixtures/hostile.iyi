@@ -111,7 +111,7 @@ else
   puts "PROBE runtime-unshare: LEAK reachable errno=#{errno_now}"
 end
 
-if LibProbe.mount("".to_unsafe, "".to_unsafe, "".to_unsafe, 0_u64, "".to_unsafe) == 0
+if LibProbe.mount("tmpfs".to_unsafe, "/tmp".to_unsafe, "tmpfs".to_unsafe, 0_u64, "".to_unsafe) == 0
   puts "PROBE runtime-mount: LEAK mounted"
 elsif errno_now == 38
   puts "PROBE runtime-mount: REFUSED errno=38"

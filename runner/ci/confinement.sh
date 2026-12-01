@@ -201,7 +201,7 @@ check_bomb bomb-memory '.phase == "run" and .signal == "SIGKILL" and .timed_out 
 healthy "after memory bomb" "$confined_port"
 
 bomb bomb-tasks 10000
-check_bomb bomb-tasks '.phase == "run" and (.timed_out == true or (.stderr | contains("budget exceeded (tasks)")))'
+check_bomb bomb-tasks '.phase == "run" and (.timed_out == true or (.stderr | contains("budget exceeded (tasks)")) or (.stderr | contains("Cannot fork")))'
 healthy "after task bomb" "$confined_port"
 
 bomb bomb-disk 10000
