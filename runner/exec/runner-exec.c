@@ -737,9 +737,24 @@ static int remove_at(int parent, const char *name, unsigned int depth) {
   return 0;
 }
 
-/* Removes the run directory and checks that it is gone. A failure, or an entry
+/* Removes name under root, then checks that it is gone. A failure, or an entry
  * that is still there, sets wipe_failed: the instance will exit after it has
  * answered. */
+static void wipe_in(int root, const char *name) {
+  if (remove_at(root, name, 0) != 0) {
+    wipe_failed = 1;
+    fprintf(stderr, "runner-exec: scratch %s could not be removed: %s\n", name,
+            strerror(errno));
+    return;
+  }
+  struct stat st;
+  if (fstatat(root, name, &st, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT) {
+    wipe_failed = 1;
+    fprintf(stderr, "runner-exec: scratch %s is still present\n", name);
+  }
+}
+
+/* Removes the run directory under SCRATCH_ROOT. */
 static void wipe_scratch(const char *dir) {
   const char *name = strrchr(dir, '/');
   if (!name || name[1] == '\0') {
@@ -753,17 +768,7 @@ static void wipe_scratch(const char *dir) {
     wipe_failed = 1;
     return;
   }
-  if (remove_at(root, name, 0) != 0) {
-    wipe_failed = 1;
-    fprintf(stderr, "runner-exec: scratch %s could not be removed: %s\n", name,
-            strerror(errno));
-  } else {
-    struct stat st;
-    if (fstatat(root, name, &st, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT) {
-      wipe_failed = 1;
-      fprintf(stderr, "runner-exec: scratch %s is still present\n", name);
-    }
-  }
+  wipe_in(root, name);
   close(root);
 }
 

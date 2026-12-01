@@ -186,12 +186,45 @@ static void test_run_stdin(void) {
   rmdir(dir);
 }
 
+static void test_wipe_fails_closed(void) {
+  char base[] = "/tmp/runner-unit-wipe-XXXXXX";
+  char *top = mkdtemp(base);
+  CHECK(top != NULL, "a temporary directory for the wipe check");
+  if (!top)
+    return;
+  int root = open(top, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  CHECK(root >= 0, "the wipe check's directory opens");
+  char held[512], entry[576];
+  snprintf(held, sizeof held, "%s/held", top);
+  snprintf(entry, sizeof entry, "%s/entry", held);
+  int made = mkdir(held, 0700) == 0;
+  CHECK(root >= 0 && made, "a directory that the wipe cannot empty is set up");
+  if (root >= 0 && made) {
+    int ef = open(entry, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (ef >= 0)
+      close(ef);
+    chmod(held, 0500); /* no write bit, so the entry cannot be unlinked */
+    wipe_failed = 0;
+    wipe_in(root, "held");
+    CHECK(wipe_failed == 1,
+          "a wipe that cannot empty a directory marks the instance to exit");
+    wipe_failed = 0;
+    chmod(held, 0700);
+    unlink(entry);
+    rmdir(held);
+  }
+  if (root >= 0)
+    close(root);
+  rmdir(top);
+}
+
 int main(void) {
   test_parse();
   test_diagnostics();
   test_private_input();
   test_run_stdin();
   test_deep_removal();
+  test_wipe_fails_closed();
   if (failures) {
     fprintf(stderr, "unit: %d check(s) failed\n", failures);
     return 1;
