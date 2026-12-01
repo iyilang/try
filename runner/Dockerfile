@@ -18,6 +18,7 @@ RUN rm -rf /opt/iyi/share/iyi/crystal /opt/iyi/bin/iyi-daemon \
  && /opt/iyi/bin/iyi version | head -n 1 > /tmp/compiler.txt \
  && test -s /tmp/compiler.txt
 
+RUN mkdir -p /src /out
 COPY runner/sandbox/no-egress.c /src/no-egress.c
 RUN gcc -static -O2 -Wall -Wextra -Werror -o /out/no-egress /src/no-egress.c
 
