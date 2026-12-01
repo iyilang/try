@@ -4,16 +4,11 @@
 # The build stage compiles the front and checks every example's recorded output
 # against the release compiler, so a stale recording fails the build.
 #
-# apt runs as one retried unit (update and install together). A timed-out
-# mirror leaves a partial index, and an install against it fails on a
-# dependency; retrying only `update` does not repair that.
-FROM ubuntu:24.04 AS build
-RUN set -e; for i in 1 2 3 4 5; do \
-      if apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git; then break; fi; \
-      echo "apt attempt $i failed; retrying"; sleep 20; \
-    done; \
-    command -v git >/dev/null; command -v curl >/dev/null; \
-    rm -rf /var/lib/apt/lists/*
+# No apt runs in this build. The archive.ubuntu.com mirror was unreachable from
+# the CI runner for whole runs, so the build stage starts from the official
+# buildpack-deps image, which already carries curl, git and CA certificates. The
+# runtime stage takes the CA bundle from that same image.
+FROM buildpack-deps:noble AS build
 # bash, not sh: the installer wrapper needs pipefail, so a failed download fails the build.
 COPY tools/install-iyi.sh /tmp/install-iyi.sh
 RUN IYI_PREFIX=/opt/iyi bash /tmp/install-iyi.sh
@@ -27,11 +22,8 @@ RUN set -e; for slug in $(cut -d'|' -f1 content/examples/index.txt); do \
     done
 
 FROM ubuntu:24.04
-RUN set -e; for i in 1 2 3 4 5; do \
-      if apt-get update && apt-get install -y --no-install-recommends ca-certificates; then break; fi; \
-      echo "apt attempt $i failed; retrying"; sleep 20; \
-    done; \
-    rm -rf /var/lib/apt/lists/* && useradd --system --uid 10001 app
+COPY --from=build /etc/ssl/certs /etc/ssl/certs
+RUN useradd --system --uid 10001 app
 COPY --from=build /opt/iyi/share/iyi/SPEC.md /opt/iyi/share/iyi/SPEC.md
 COPY --from=build /front /usr/local/bin/front
 WORKDIR /app
