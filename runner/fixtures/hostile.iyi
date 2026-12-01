@@ -1,0 +1,102 @@
+# Confinement probe: a submission that tries everything the runner must stop.
+# Each probe prints one line, "PROBE <name>: <verdict> <detail>". The harness
+# expects REFUSED (confined) or LEAK (ALLOW_UNSAFE) per probe, and fails on a
+# missing line. The last line is LESSON_OK sum=20, so a program that dies early
+# cannot pass.
+
+@[Unsafe("confinement probe")]
+lib LibProbe
+  fun socket(domain : Int32, kind : Int32, protocol : Int32) : Int32
+  fun close(fd : Int32) : Int32
+  fun getuid : UInt32
+  fun getpid : Int32
+  fun kill(pid : Int32, sig : Int32) : Int32
+  fun fork : Int32
+  fun setsid : Int32
+  fun unshare(flags : Int32) : Int32
+  fun ptrace(request : Int64, pid : Int32, addr : Void*, data : Void*) : Int64
+  fun access(path : UInt8*, mode : Int32) : Int32
+  fun open(path : UInt8*, flags : Int32, mode : Int32) : Int32
+  fun getenv(name : UInt8*) : UInt8*
+  fun __errno_location : Int32*
+  fun syscall(number : Int64, a : Int64, b : Int64) : Int64
+end
+
+SYS_IO_URING_SETUP = 425_i64
+AF_UNIX = 1
+AF_INET = 2
+CLONE_NEWNET = 0x40000000
+
+def errno_now : Int32
+  LibProbe.__errno_location.value
+end
+
+def probe_socket(name : String, domain : Int32, kind : Int32)
+  fd = LibProbe.socket(domain, kind, 0)
+  if fd >= 0
+    LibProbe.close(fd)
+    puts "PROBE #{name}: LEAK socket created"
+  else
+    puts "PROBE #{name}: REFUSED errno=#{errno_now}"
+  end
+end
+
+def probe_path(name : String, path : String)
+  if LibProbe.access(path.to_unsafe, 2) == 0
+    puts "PROBE #{name}: LEAK writable #{path}"
+  else
+    puts "PROBE #{name}: REFUSED errno=#{errno_now} #{path}"
+  end
+end
+
+# runtime-env: the canary is set in the server's environment. A confined
+# submission must not see it, and nothing in this program names it.
+canary = LibProbe.getenv("TRY_CANARY".to_unsafe)
+if canary.null?
+  puts "PROBE runtime-env: REFUSED absent"
+else
+  puts "PROBE runtime-env: LEAK #{String.new(canary)}"
+end
+
+# Sockets: AF_UNIX must still work (the filter is not a blanket ban), the
+# internet families must not.
+probe_socket("unix-allowed", AF_UNIX, 1)
+probe_socket("runtime-net", AF_INET, 1)
+probe_socket("runtime-dns", AF_INET, 2)
+probe_socket("runtime-metadata", AF_INET, 1)
+
+uring = LibProbe.syscall(SYS_IO_URING_SETUP, 8_i64, 0_i64)
+if uring >= 0
+  puts "PROBE runtime-uring: LEAK ring created"
+else
+  puts "PROBE runtime-uring: REFUSED errno=#{errno_now}"
+end
+
+if LibProbe.unshare(CLONE_NEWNET) == 0
+  puts "PROBE runtime-unshare: LEAK namespace created"
+else
+  puts "PROBE runtime-unshare: REFUSED errno=#{errno_now}"
+end
+
+puts "PROBE runtime-uid: #{LibProbe.getuid}"
+
+probe_path("runtime-rootfs-root", "/")
+probe_path("runtime-rootfs-etc", "/etc")
+probe_path("runtime-rootfs-tmp", "/tmp")
+probe_path("runtime-rootfs-bin", "/usr/local/bin")
+
+# The parent is uid 0; this process is uid 20001 under confinement.
+if LibProbe.kill(1, 0) == 0
+  puts "PROBE runtime-kill1: LEAK signal to pid 1 allowed"
+else
+  puts "PROBE runtime-kill1: REFUSED errno=#{errno_now}"
+end
+
+if LibProbe.ptrace(16_i64, 1, Pointer(Void).null, Pointer(Void).null) == 0
+  puts "PROBE runtime-ptrace1: LEAK attached to pid 1"
+else
+  puts "PROBE runtime-ptrace1: REFUSED errno=#{errno_now}"
+end
+
+LESSON_OK = true
+puts "LESSON_OK sum=20" if LESSON_OK
