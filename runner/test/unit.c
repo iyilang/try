@@ -282,6 +282,9 @@ static void test_census(void) {
   struct census m = scan_census("/nonexistent-runner-unit-proc", 0);
   CHECK(m.broken,
         "a /proc that cannot be opened is a broken census, not an empty one");
+  struct census live = scan_census("/proc", 0);
+  CHECK(!live.broken,
+        "a scan of the live /proc is not broken by processes of other uids");
 
   remove_tree(root);
   remove_tree(bad);

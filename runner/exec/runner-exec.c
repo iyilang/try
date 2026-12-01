@@ -240,11 +240,12 @@ static void close_fd(int fd) {
 /* Reads one /proc entry and, with kill_them set, signals it when it belongs to
  * SUBMIT_UID. The pidfd, where the kernel has one, is opened first. The
  * /proc/<pid> directory is then pinned: an open directory keeps its pid number
- * from being reused. The pidfd is checked after the pin, so a live pidfd shows
- * that the pinned directory is the same process. The uid is read through the
- * pin and the signal goes to the pidfd, so the check and the signal refer to
- * one process. Without a pidfd (kernels before 5.3, or a filter that refuses
- * it) the pin alone holds, and kill() targets the pinned process. */
+ * from being reused. The pidfd is polled after the pin. It becomes readable
+ * once its process has exited, and a held pidfd keeps its pid number from
+ * being reused, so the pinned directory is that same process. The uid is read
+ * through the pin and the signal goes to the pidfd, so the check and the signal
+ * refer to one process. Without a pidfd (kernels before 5.3, or a filter that
+ * refuses it) the pin alone holds, and kill() targets the pinned process. */
 static void census_entry(const char *proc, long pid, int kill_them,
                          struct census *c) {
   int pfd = -1;
@@ -270,12 +271,21 @@ static void census_entry(const char *proc, long pid, int kill_them,
     close_fd(pfd);
     return;
   }
-  if (pfd >= 0 && syscall(SYS_pidfd_send_signal, pfd, 0, 0L, 0) != 0) {
-    if (errno != ESRCH)
-      c->broken = 1;
-    close_fd(pd);
-    close_fd(pfd);
-    return;
+  if (pfd >= 0) {
+    /* Readable once the process has exited. A signal 0 probe needs permission
+     * over a process of another uid, and root-owned processes refuse it. */
+    struct pollfd pw = {pfd, POLLIN, 0};
+    int pr;
+    do {
+      pr = poll(&pw, 1, 0);
+    } while (pr < 0 && errno == EINTR);
+    if (pr != 0) {
+      if (pr < 0)
+        c->broken = 1;
+      close_fd(pd);
+      close_fd(pfd);
+      return;
+    }
   }
   int sf = openat(pd, "status", O_RDONLY | O_CLOEXEC);
   if (sf < 0) {
