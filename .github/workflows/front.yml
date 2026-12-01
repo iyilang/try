@@ -46,7 +46,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - name: Build the front image (compiles, and checks every example's recorded output)
+      - name: "Build the front image (compiles, and checks every example's recorded output)"
         run: docker build -t try-front:ci .
       - name: The image runs as uid 10001 and has no tools or runner code in it
         run: |
@@ -84,9 +84,10 @@ jobs:
         run: '! grep -q "CANARY-7f3a" front.log'
 
   runner-leg:
-    # The confined runner leg. It needs R1's runner on origin/feat/runner. When
-    # that branch is absent, this job skips every step with a visible notice:
-    # the leg is then unverified, and the PR body says so.
+    # The confined runner leg. It builds R1's runner image from origin/feat/runner
+    # and runs one program through the front. When R1's runner/Dockerfile is not
+    # on that branch, every later step is skipped with a visible notice: the leg is
+    # then unverified, and the PR body says so.
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -94,31 +95,28 @@ jobs:
       IYI_VERSION: 0.22.0
     steps:
       - uses: actions/checkout@v4
-      - name: Does origin have feat/runner
-        id: probe
-        run: |
-          if git ls-remote --exit-code --heads origin feat/runner >/dev/null 2>&1; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=runner image not available::origin has no feat/runner branch; the confined runner leg is skipped and remains unverified"
-          fi
-      - name: Check out R1's runner branch
-        if: steps.probe.outputs.available == 'true'
-        uses: actions/checkout@v4
         with:
           ref: feat/runner
           path: runner-src
+      - name: Is R1's runner image present on feat/runner
+        id: probe
+        run: |
+          if test -f runner-src/runner/Dockerfile; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=runner image not available::feat/runner has no runner/Dockerfile yet; the confined runner leg is skipped and remains unverified"
+          fi
       - name: Build R1's runner image
-        if: steps.probe.outputs.available == 'true'
+        if: steps.probe.outputs.present == 'true'
         run: docker build -t try-runner:ci -f runner-src/runner/Dockerfile runner-src/runner
       - name: Install iyi for the front
-        if: steps.probe.outputs.available == 'true'
+        if: steps.probe.outputs.present == 'true'
         run: |
           curl -fsSL https://raw.githubusercontent.com/iyilang/iyi/v${IYI_VERSION}/install.sh | IYI_PREFIX="$HOME/.iyi" sh
           echo "$HOME/.iyi/bin" >> "$GITHUB_PATH"
       - name: One program through the front to the confined runner
-        if: steps.probe.outputs.available == 'true'
+        if: steps.probe.outputs.present == 'true'
         run: |
           docker run -d --name runner -p 9292:9292 try-runner:ci
           for i in $(seq 60); do curl -sf http://127.0.0.1:9292/health && break; sleep 1; done
@@ -128,5 +126,5 @@ jobs:
           curl -s -X POST http://127.0.0.1:18433/api/v1/run -H 'Content-Type: application/json' -d '{"source":"puts \"hello, iyi\"\n","fresh":true}' | tee run.json
           jq -e '.phase == "run" and .exit_code == 0 and .stdout == "hello, iyi\n"' run.json
       - name: Runner logs on failure
-        if: failure() && steps.probe.outputs.available == 'true'
+        if: failure() && steps.probe.outputs.present == 'true'
         run: docker logs runner || true
