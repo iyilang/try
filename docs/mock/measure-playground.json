@@ -1,6 +1,6 @@
 {
-  "url": "http://127.0.0.1:57246/?1796169410151#/",
-  "measuredAt": "2026-12-01T23:56:51.025Z",
+  "url": "http://127.0.0.1:57638/#/",
+  "measuredAt": "2026-12-02T03:22:50.590Z",
   "viewport": {
     "w": 1440,
     "h": 900
@@ -8,29 +8,31 @@
   "tells": [],
   "fingerprint": {
     "typography": {
-      "h1Family": "Alegreya Try",
+      "h1Family": "Mona Sans Variable",
       "h1Class": "unknown",
-      "h2Family": "Alegreya Try",
-      "h2Class": "unknown",
-      "bodyFamily": "Alegreya Sans Try",
+      "h2Family": "JetBrains Mono Variable",
+      "h2Class": "mono",
+      "bodyFamily": "Mona Sans Variable",
       "bodyClass": "unknown"
     },
     "palette": {
-      "groundLightness": 0.88,
+      "groundLightness": 0.04,
       "groundWarmth": 0.01,
-      "ink": "rgb(20, 22, 20)",
-      "inkLightness": 0.08,
-      "accentHues": [],
-      "darkBandCount": 0
+      "ink": "rgb(244, 241, 238)",
+      "inkLightness": 0.95,
+      "accentHues": [
+        0
+      ],
+      "darkBandCount": 1
     },
     "shape": {
-      "medianRadius": 0,
+      "medianRadius": 10,
       "pillCount": 0,
-      "shadowUsage": 0.12
+      "shadowUsage": 0.11
     },
     "skeleton": {
       "sections": [
-        "hero",
+        "list-grid",
         "list-grid",
         "list-grid",
         "footer"
@@ -40,7 +42,7 @@
       "heroAlignment": "left"
     },
     "imagery": {
-      "photoAreaShare": 0.032,
+      "photoAreaShare": 0.017,
       "photoCount": 1
     }
   }
