@@ -3,13 +3,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const front = process.argv[2];
 if (!front) throw new Error('usage: node ci/mcp-smoke.mjs FRONT_BINARY');
 let runnerCalls = 0;
 let guidesCalls = 0;
+let lastGuideLimit;
 const children = [];
 const servers = [];
 const server = async (handler) => {
@@ -44,7 +44,11 @@ const guides = await server((req, res) => {
   const url = new URL(req.url, 'http://fixture');
   if (url.pathname === '/guides.json') return json(res, 200, { parts: [{ id: 'start', title: 'Start', chapters: [{ slug: 'first-program', title: 'First program', order: 1, summary: 'A program', url: `${guides}/first-program`, markdown_url: `${guides}/first-program.md`, spec: ['III.13'] }] }] });
   if (url.pathname === '/first-program.md') { res.writeHead(200, { 'Content-Type': 'text/markdown' }); return res.end('# First program\n\nIntroduction.\n\n## Output\n\nThe result.\n\n## Next\n\nContinue.\n'); }
-  if (url.pathname === '/search') return json(res, 200, { results: [{ slug: 'first-program', title: 'First program', heading: 'Output', url: `${guides}/first-program#output`, snippet: 'The result.' }] });
+  if (url.pathname === '/search') {
+    lastGuideLimit = url.searchParams.get('limit');
+    const results = Array.from({ length: Number(lastGuideLimit) }, (_, n) => ({ slug: 'first-program', title: 'First program', heading: 'Output', url: `${guides}/first-program#output`, snippet: `The result ${n}.` }));
+    return json(res, 200, { results });
+  }
   json(res, 404, { error: 'not found' });
 });
 async function startFront(extra = {}) {
@@ -165,6 +169,11 @@ try {
   assert.doesNotMatch(result.body.result.structuredContent.markdown, /Continue/);
   result = await call(base, 'search_guides', { query: 'output', limit: 3 });
   assert.equal(result.body.result.structuredContent.results[0].heading, 'Output');
+  assert.equal(lastGuideLimit, '3');
+  assert.equal(result.body.result.structuredContent.results.length, 3);
+  result = await call(base, 'search_guides', { query: 'output', limit: 20 });
+  assert.equal(lastGuideLimit, '20');
+  assert.equal(result.body.result.structuredContent.results.length, 20);
   const beforeInvalidGuide = guidesCalls;
   result = await call(base, 'read_guide', { slug: '../secret' });
   assert.equal(result.body.result.isError, true);
