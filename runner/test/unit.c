@@ -511,22 +511,33 @@ static int reaper_fault_case(int fault, int status_fd, int at_send) {
       _exit(n == 0 ? 0 : 1);
     }
     close(life[0]);
-    pidfd_open_fault = at_send ? 0 : fault;
-    pidfd_send_fault = at_send ? fault : 0;
+    pidfd_open_fault = at_send == 1 ? 0 : fault;
+    pidfd_send_fault = at_send == 1 ? fault : 0;
     pidfd_kill_calls = 0;
     fake_status_fd = status_fd;
     guard_numeric_kill = 1;
     numeric_kill_calls = 0;
     reap_failed = 0;
     ready = 1;
-    int rc = reap_submissions(NULL, NULL, NULL);
+    int watchdog_result = OVER_NONE;
+    int rc;
+    if (at_send == 2) {
+      watchdog_result = over_budget(NULL, NULL);
+      pidfd_open_fault = 0;
+      fake_status_fd = -1;
+      pidfd_kill_emulated = 1;
+      rc = reap_submissions(NULL, NULL, NULL);
+    } else {
+      rc = reap_submissions(NULL, NULL, NULL);
+    }
     int execute_status =
         test_http_status("POST /execute HTTP/1.1\r\nHost: localhost\r\n"
                          "Content-Length: 2\r\n\r\n{}");
     int health_status = test_http_status("GET /health HTTP/1.1\r\n\r\n");
-    int ok = rc != 0 && reap_failed && numeric_kill_calls == 0 &&
-             (!at_send || pidfd_kill_calls > 0) && execute_status == 503 &&
-             health_status == 503;
+    int ok = reap_failed && numeric_kill_calls == 0 &&
+             (at_send == 2 ? (watchdog_result == OVER_UNREADABLE && rc == 0)
+                           : (rc != 0 && (!at_send || pidfd_kill_calls > 0))) &&
+             execute_status == 503 && health_status == 503;
     close(life[1]);
     int sentinel_status = 0;
     pid_t waited = waitpid(sentinel, &sentinel_status, 0);
@@ -563,6 +574,10 @@ static void test_pidfd_reaper(void) {
         "reaper pidfd_send_signal ENOSYS stops execution and readiness");
   CHECK(reaper_fault_case(EPERM, fd, 1),
         "reaper pidfd_send_signal EPERM stops execution and readiness");
+  CHECK(reaper_fault_case(ENOSYS, fd, 2),
+        "transient watchdog ENOSYS retires the instance after a clean reap");
+  CHECK(reaper_fault_case(EPERM, fd, 2),
+        "transient watchdog EPERM retires the instance after a clean reap");
 
   fake_status_fd = fd;
   guard_numeric_kill = 1;
