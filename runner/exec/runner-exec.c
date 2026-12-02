@@ -760,6 +760,11 @@ static int budget_verdict(const struct census *c, const char *dir,
   if (grown < 0)
     grown = 0;
   int v = memory_verdict(c, grown);
+  if (v == OVER_MEMORY)
+    fprintf(stderr,
+            "runner-exec: memory budget rss_kib=%ld shmem_growth_kib=%lld "
+            "limit_kib=%ld\n",
+            c->rss_kib, grown, BUDGET_RSS_KIB);
   if (v != OVER_NONE)
     return v;
   if (shm_bytes > BUDGET_SCRATCH_BYTES ||
