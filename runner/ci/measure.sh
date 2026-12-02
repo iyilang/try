@@ -36,7 +36,8 @@ if [ "${RUNNER_LAYOUT:-dedicated}" = shared ]; then
   programs+=("$work/samples/cores.iyi" "$work/samples/cores.iyi" "$work/samples/cores.iyi")
 fi
 
-docker run -d --name try-measure "${run_opts[@]}" -p "$port:9292" "$image" >/dev/null
+docker run -d --name try-measure "${run_opts[@]}" \
+  -e RUNNER_MEMORY_DIAGNOSTICS=true -p "$port:9292" "$image" >/dev/null
 for _ in $(seq 120); do
   [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/health")" = 200 ] && break
   sleep 1

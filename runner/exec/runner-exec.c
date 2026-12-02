@@ -223,6 +223,7 @@ struct census {
  * tmpfs, shm and memfd. /proc/meminfo is host-wide inside a container, so only
  * the growth is counted. */
 static long shmem_base_kib = 0;
+static int memory_diagnostic_remaining = 0;
 
 #ifndef SYS_pidfd_open
 #define SYS_pidfd_open 434 /* Linux 5.3 */
@@ -327,6 +328,36 @@ done: {
 }
 }
 
+/* Optional diagnostics only: this is never used to decide the budget. */
+static long diagnostic_pss_kib(int proc_fd, int *error) {
+  *error = 0;
+  int fd = openat(proc_fd, "smaps_rollup", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) {
+    *error = errno;
+    return -1;
+  }
+  FILE *f = fdopen(fd, "r");
+  if (!f) {
+    *error = errno;
+    close(fd);
+    return -1;
+  }
+  char line[256];
+  long pss = -1;
+  while (fgets(line, sizeof line, f)) {
+    if (strncmp(line, "Pss:", 4) == 0) {
+      pss = strtol(line + 4, NULL, 10);
+      break;
+    }
+  }
+  if (ferror(f))
+    *error = EIO;
+  else if (pss < 0)
+    *error = ENODATA;
+  fclose(f);
+  return *error ? -1 : pss;
+}
+
 /* A pidfd identifies the same process even after its numeric PID is reused.
  * Open it before /proc/PID, then poll it: if the original process has exited,
  * do not use the proc entry. A signal always goes through that pidfd. Missing
@@ -386,7 +417,7 @@ static void census_entry(const char *proc, long pid, int kill_them,
     return;
   }
   char line[256];
-  long uid = -1, threads = -1, kib = 0;
+  long uid = -1, threads = -1, kib = 0, parent_pid = -1;
   int have_uid = 0, have_threads = 0;
   while (fgets(line, sizeof line, f)) {
     if (strncmp(line, "Uid:", 4) == 0) {
@@ -397,6 +428,8 @@ static void census_entry(const char *proc, long pid, int kill_them,
       have_threads = 1;
     } else if (strncmp(line, "VmRSS:", 6) == 0) {
       kib = strtol(line + 6, NULL, 10);
+    } else if (memory_diagnostic_remaining && strncmp(line, "PPid:", 5) == 0) {
+      parent_pid = strtol(line + 5, NULL, 10);
     }
   }
   int bad = ferror(f) || !have_uid || !have_threads;
@@ -406,6 +439,15 @@ static void census_entry(const char *proc, long pid, int kill_them,
   } else if (uid == SUBMIT_UID) {
     c->tasks += threads; /* census:threads */
     c->rss_kib += kib;
+    if (memory_diagnostic_remaining > 0) {
+      memory_diagnostic_remaining--;
+      int pss_error = 0;
+      long pss = diagnostic_pss_kib(pd, &pss_error);
+      fprintf(stderr,
+              "runner-exec: memory process pid=%ld ppid=%ld threads=%ld "
+              "rss_kib=%ld pss_kib=%ld pss_errno=%d\n",
+              pid, parent_pid, threads, kib, pss, pss_error);
+    }
     if (kill_them) {
       int rc = pfd < 0
                    ? -1
@@ -760,11 +802,20 @@ static int budget_verdict(const struct census *c, const char *dir,
   if (grown < 0)
     grown = 0;
   int v = memory_verdict(c, grown);
-  if (v == OVER_MEMORY)
+  if (v == OVER_MEMORY) {
     fprintf(stderr,
             "runner-exec: memory budget rss_kib=%ld shmem_growth_kib=%lld "
             "limit_kib=%ld\n",
             c->rss_kib, grown, BUDGET_RSS_KIB);
+    const char *diagnostic = getenv("RUNNER_MEMORY_DIAGNOSTICS");
+    if (diagnostic && strcmp(diagnostic, "true") == 0) {
+      memory_diagnostic_remaining = 8;
+      struct census snapshot = scan_census("/proc", 0);
+      memory_diagnostic_remaining = 0;
+      if (snapshot.broken)
+        reap_failed = 1;
+    }
+  }
   if (v != OVER_NONE)
     return v;
   if (shm_bytes > BUDGET_SCRATCH_BYTES ||
