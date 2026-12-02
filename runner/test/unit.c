@@ -490,7 +490,7 @@ static int test_http_status(const char *request) {
 /* A real child keeps /proc nonempty. The test intercepts positive-PID kill so
  * an unsafe fallback can be observed without ever signalling another process.
  */
-static int reaper_fault_case(int fault, int status_fd) {
+static int reaper_fault_case(int fault, int status_fd, int at_send) {
   pid_t test = fork();
   if (test < 0)
     return 0;
@@ -511,7 +511,9 @@ static int reaper_fault_case(int fault, int status_fd) {
       _exit(n == 0 ? 0 : 1);
     }
     close(life[0]);
-    pidfd_open_fault = fault;
+    pidfd_open_fault = at_send ? 0 : fault;
+    pidfd_send_fault = at_send ? fault : 0;
+    pidfd_kill_calls = 0;
     fake_status_fd = status_fd;
     guard_numeric_kill = 1;
     numeric_kill_calls = 0;
@@ -523,7 +525,8 @@ static int reaper_fault_case(int fault, int status_fd) {
                          "Content-Length: 2\r\n\r\n{}");
     int health_status = test_http_status("GET /health HTTP/1.1\r\n\r\n");
     int ok = rc != 0 && reap_failed && numeric_kill_calls == 0 &&
-             execute_status == 503 && health_status == 503;
+             (!at_send || pidfd_kill_calls > 0) && execute_status == 503 &&
+             health_status == 503;
     close(life[1]);
     int sentinel_status = 0;
     pid_t waited = waitpid(sentinel, &sentinel_status, 0);
@@ -550,10 +553,16 @@ static void test_pidfd_reaper(void) {
         "pidfd_open EPERM never falls back to a numeric PID");
   CHECK(pidfd_open_fault_case(ESRCH, fd),
         "pidfd_open ESRCH treats the process as gone");
-  CHECK(reaper_fault_case(ENOSYS, fd), "reaper ENOSYS stops further execution "
-                                       "and readiness without numeric kill");
-  CHECK(reaper_fault_case(EPERM, fd), "reaper EPERM stops further execution "
-                                      "and readiness without numeric kill");
+  CHECK(reaper_fault_case(ENOSYS, fd, 0),
+        "reaper pidfd_open ENOSYS stops execution and readiness without "
+        "numeric kill");
+  CHECK(reaper_fault_case(EPERM, fd, 0),
+        "reaper pidfd_open EPERM stops execution and readiness without numeric "
+        "kill");
+  CHECK(reaper_fault_case(ENOSYS, fd, 1),
+        "reaper pidfd_send_signal ENOSYS stops execution and readiness");
+  CHECK(reaper_fault_case(EPERM, fd, 1),
+        "reaper pidfd_send_signal EPERM stops execution and readiness");
 
   fake_status_fd = fd;
   guard_numeric_kill = 1;
