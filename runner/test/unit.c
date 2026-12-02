@@ -7,6 +7,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <string.h>
@@ -62,6 +63,8 @@ static int probe_open(const char *path, int flags, ...) {
 #endif
 static int pidfd_open_fault;
 static int pidfd_send_fault;
+static int pidfd_poll_fault;
+static int pidfd_poll_events;
 static int pidfd_kill_emulated;
 static int pidfd_kill_calls;
 static int guard_numeric_kill;
@@ -102,6 +105,18 @@ static long probe_syscall(long number, ...) {
   return -1;
 }
 
+static int probe_poll(struct pollfd *fds, nfds_t count, int timeout) {
+  if (pidfd_poll_fault) {
+    errno = pidfd_poll_fault;
+    return -1;
+  }
+  if (pidfd_poll_events && count) {
+    fds[0].revents = (short)pidfd_poll_events;
+    return 1;
+  }
+  return poll(fds, count, timeout);
+}
+
 static int probe_kill(pid_t pid, int sig) {
   if (guard_numeric_kill && pid > 0) {
     numeric_kill_calls++;
@@ -133,9 +148,11 @@ static int probe_openat(int fd, const char *name, int flags, ...) {
 #define openat probe_openat
 #define syscall probe_syscall
 #define kill probe_kill
+#define poll probe_poll
 #define main runner_exec_main
 #include "../exec/runner-exec.c"
 #undef main
+#undef poll
 #undef kill
 #undef syscall
 #undef openat
@@ -555,10 +572,49 @@ static void test_pidfd_reaper(void) {
           "pidfd signal errors fail closed except for a gone process");
   }
   pidfd_send_fault = 0;
+  memset(&c, 0, sizeof c);
+  pidfd_poll_fault = EIO;
+  pidfd_kill_calls = numeric_kill_calls = 0;
+  census_entry("/proc", (long)getpid(), 1, &c);
+  CHECK(c.broken && pidfd_kill_calls == 0 && numeric_kill_calls == 0,
+        "pidfd poll errors fail closed without a signal");
+  pidfd_poll_fault = 0;
+  const int events[] = {POLLERR, POLLNVAL, POLLIN};
+  for (size_t i = 0; i < sizeof events / sizeof events[0]; i++) {
+    memset(&c, 0, sizeof c);
+    pidfd_poll_events = events[i];
+    pidfd_kill_calls = numeric_kill_calls = 0;
+    census_entry("/proc", (long)getpid(), 1, &c);
+    CHECK(c.broken == (events[i] != POLLIN) && pidfd_kill_calls == 0 &&
+              numeric_kill_calls == 0,
+          "pidfd poll rejects invalid events and skips an exited process");
+  }
+  pidfd_poll_events = 0;
   pidfd_kill_emulated = 0;
   guard_numeric_kill = 0;
   fake_status_fd = -1;
   close(fd);
+
+  guard_numeric_kill = 1;
+  numeric_kill_calls = 0;
+  CHECK(pidfd_reaper_probe(getuid(), getgid()) == 0 && numeric_kill_calls == 0,
+        "boot proves a real pidfd can kill a controlled child");
+  const int unavailable[] = {ENOSYS, EPERM};
+  for (size_t i = 0; i < sizeof unavailable / sizeof unavailable[0]; i++) {
+    pidfd_open_fault = unavailable[i];
+    numeric_kill_calls = 0;
+    int rc = pidfd_reaper_probe(getuid(), getgid());
+    CHECK(rc != 0 && errno == unavailable[i] && numeric_kill_calls == 0,
+          "boot refuses unavailable pidfd_open without a numeric kill");
+    pidfd_open_fault = 0;
+    pidfd_send_fault = unavailable[i];
+    numeric_kill_calls = 0;
+    rc = pidfd_reaper_probe(getuid(), getgid());
+    CHECK(rc != 0 && errno == unavailable[i] && numeric_kill_calls == 0,
+          "boot refuses unavailable pidfd_send_signal without a numeric kill");
+    pidfd_send_fault = 0;
+  }
+  guard_numeric_kill = 0;
 }
 
 static void test_budget(void) {

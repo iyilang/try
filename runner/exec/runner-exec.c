@@ -46,6 +46,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <pwd.h>
@@ -230,36 +231,116 @@ static long shmem_base_kib = 0;
 #define SYS_pidfd_send_signal 424 /* Linux 5.1 */
 #endif
 
-static int pidfd_ok = 1; /* cleared when the kernel refuses pidfd_open */
-
 static void close_fd(int fd) {
   if (fd >= 0)
     close(fd);
 }
 
-/* Reads one /proc entry and, with kill_them set, signals it when it belongs to
- * SUBMIT_UID. The pidfd, where the kernel has one, is opened first. The
- * /proc/<pid> directory is then pinned: an open directory keeps its pid number
- * from being reused. The pidfd is polled after the pin. It becomes readable
- * once its process has exited, and a held pidfd keeps its pid number from
- * being reused, so the pinned directory is that same process. The uid is read
- * through the pin and the signal goes to the pidfd, so the check and the signal
- * refer to one process. Without a pidfd (kernels before 5.3, or a filter that
- * refuses it) the pin alone holds, and kill() targets the pinned process. */
+static int probe_wait_readable(int fd) {
+  struct pollfd p = {fd, POLLIN, 0};
+  int rc;
+  do {
+    rc = poll(&p, 1, 5000);
+  } while (rc < 0 && errno == EINTR);
+  if (rc <= 0 || !(p.revents & POLLIN)) {
+    if (rc == 0)
+      errno = ETIMEDOUT;
+    else if (rc > 0)
+      errno = EIO;
+    return -1;
+  }
+  return 0;
+}
+
+/* Before readiness, prove that the supervisor can open and signal an actual
+ * child running as the submission uid. On failure, closing the release pipe
+ * lets the controlled child exit without signalling a numeric PID. */
+static int pidfd_reaper_probe(uid_t uid, gid_t gid) {
+  int ready_pipe[2] = {-1, -1}, release_pipe[2] = {-1, -1};
+  int pfd = -1, result = -1, status = 0;
+  pid_t child = -1;
+  if (pipe2(ready_pipe, O_CLOEXEC) != 0 || pipe2(release_pipe, O_CLOEXEC) != 0)
+    goto done;
+  child = fork();
+  if (child < 0)
+    goto done;
+  if (child == 0) {
+    close_fd(ready_pipe[0]);
+    close_fd(release_pipe[1]);
+    if (geteuid() == 0) {
+      if (setgroups(0, NULL) != 0 || setgid(gid) != 0 || setuid(uid) != 0)
+        _exit(125);
+    } else if (getuid() != uid || getgid() != gid) {
+      _exit(125);
+    }
+    char byte = 'R';
+    ssize_t n;
+    do {
+      n = write(ready_pipe[1], &byte, 1);
+    } while (n < 0 && errno == EINTR);
+    if (n != 1)
+      _exit(125);
+    close_fd(ready_pipe[1]);
+    do {
+      n = read(release_pipe[0], &byte, 1);
+    } while (n < 0 && errno == EINTR);
+    _exit(n == 0 ? 0 : 125);
+  }
+  close_fd(ready_pipe[1]);
+  ready_pipe[1] = -1;
+  close_fd(release_pipe[0]);
+  release_pipe[0] = -1;
+  if (probe_wait_readable(ready_pipe[0]) != 0)
+    goto done;
+  char byte;
+  if (read(ready_pipe[0], &byte, 1) != 1 || byte != 'R') {
+    errno = EIO;
+    goto done;
+  }
+  pfd = (int)syscall(SYS_pidfd_open, child, 0L);
+  if (pfd < 0 || syscall(SYS_pidfd_send_signal, pfd, SIGKILL, 0L, 0) != 0 ||
+      probe_wait_readable(pfd) != 0)
+    goto done;
+  pid_t waited;
+  do {
+    waited = waitpid(child, &status, 0);
+  } while (waited < 0 && errno == EINTR);
+  if (waited != child || !WIFSIGNALED(status) || WTERMSIG(status) != SIGKILL) {
+    errno = EIO;
+    goto done;
+  }
+  child = -1;
+  result = 0;
+
+done: {
+  int saved = errno;
+  close_fd(pfd);
+  close_fd(ready_pipe[0]);
+  close_fd(ready_pipe[1]);
+  close_fd(release_pipe[0]);
+  close_fd(release_pipe[1]);
+  if (child > 0)
+    while (waitpid(child, NULL, 0) < 0 && errno == EINTR)
+      ;
+  errno = saved;
+  return result;
+}
+}
+
+/* A pidfd identifies the same process even after its numeric PID is reused.
+ * Open it before /proc/PID, then poll it: if the original process has exited,
+ * do not use the proc entry. A signal always goes through that pidfd. Missing
+ * or denied pidfd operations break the census rather than falling back to
+ * kill(PID). */
 static void census_entry(const char *proc, long pid, int kill_them,
                          struct census *c) {
   int pfd = -1;
-  if (pidfd_ok && strcmp(proc, "/proc") == 0) {
+  if (strcmp(proc, "/proc") == 0) {
     pfd = (int)syscall(SYS_pidfd_open, (pid_t)pid, 0L);
     if (pfd < 0) {
-      if (errno == ESRCH)
-        return; /* gone */
-      if (errno == ENOSYS || errno == EPERM)
-        pidfd_ok = 0; /* the pin alone from here on */
-      else {
+      if (errno != ESRCH)
         c->broken = 1;
-        return;
-      }
+      return;
     }
   }
   char dir[128];
@@ -280,7 +361,8 @@ static void census_entry(const char *proc, long pid, int kill_them,
       pr = poll(&pw, 1, 0);
     } while (pr < 0 && errno == EINTR);
     if (pr != 0) {
-      if (pr < 0)
+      if (pr < 0 || (pw.revents & (POLLERR | POLLNVAL)) ||
+          !(pw.revents & (POLLIN | POLLHUP)))
         c->broken = 1;
       close_fd(pd);
       close_fd(pfd);
@@ -325,10 +407,10 @@ static void census_entry(const char *proc, long pid, int kill_them,
     c->tasks += threads; /* census:threads */
     c->rss_kib += kib;
     if (kill_them) {
-      int rc = pfd >= 0
-                   ? (int)syscall(SYS_pidfd_send_signal, pfd, SIGKILL, 0L, 0)
-                   : kill((pid_t)pid, SIGKILL);
-      if (rc != 0 && errno != ESRCH)
+      int rc = pfd < 0
+                   ? -1
+                   : (int)syscall(SYS_pidfd_send_signal, pfd, SIGKILL, 0L, 0);
+      if (pfd < 0 || (rc != 0 && errno != ESRCH))
         c->broken = 1;
     }
   }
@@ -1742,6 +1824,11 @@ static int selftest(void) {
     fprintf(stderr, "selftest: compiler or a confinement helper is missing\n");
     return 1;
   }
+  if (pidfd_reaper_probe(SUBMIT_UID, SUBMIT_GID) != 0) {
+    fprintf(stderr, "selftest: pidfd reaper probe failed: %s\n",
+            strerror(errno));
+    return 1;
+  }
   if (prepare_scratch() != 0) {
     fprintf(stderr, "selftest: scratch or runtime mounts are not safe: %s\n",
             strerror(errno));
@@ -2218,9 +2305,9 @@ static void handle(int fd) {
       respond(fd, 503, "Service Unavailable", unsafe, sizeof unsafe - 1);
       return;
     }
-    if (!ready) {
+    if (!ready || reap_failed || wipe_failed) {
       respond_error(fd, 503, "Service Unavailable",
-                    "boot self-test has not passed");
+                    "instance is not ready or is not clean");
       return;
     }
     static const char ok[] =
