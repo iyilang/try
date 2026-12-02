@@ -26,6 +26,10 @@ printf 'import std/http::{HTTP}\nputs "std/http ok"\n' > "$work/std-http.iyi"
 
 programs=("$work/hello.iyi" "$work/std-http.iyi")
 for f in "$work"/samples/*.iyi; do programs+=("$f"); done
+if [ ! -f "$work/samples/cores.iyi" ]; then
+  echo "FAIL: the high-memory compiler sample cores.iyi is missing" >&2
+  exit 1
+fi
 
 docker run -d --name try-measure "${run_opts[@]}" -p "$port:9292" "$image" >/dev/null
 for _ in $(seq 120); do
@@ -40,8 +44,26 @@ for f in "${programs[@]}"; do
   jq -n --rawfile source "$f" '{mode: "run", source: $source, wall_ms: 10000}' \
     | curl -s -X POST "http://127.0.0.1:$port/execute" \
         -H 'Content-Type: application/json' --data-binary @- \
+    | tee "$work/current-answer.json" \
     | jq -c --arg name "$name" '{name: $name, phase, exit_code, timed_out, stdout_bytes: (.stdout | length), stderr_bytes: (.stderr | length)}' \
     >> "$work/answers.jsonl"
+  if [ "$name" = std-http ]; then
+    if ! jq -e '.phase == "run" and .exit_code == 0 and
+      .timed_out == false and .signal == null and .stdout == "std/http ok\n"' \
+      "$work/current-answer.json" >/dev/null; then
+      echo "FAIL: representative std/http program did not compile and run" >&2
+      cat "$work/current-answer.json" >&2
+      exit 1
+    fi
+    echo "measure: representative std/http program compiled and ran"
+  elif [ "$name" = cores ]; then
+    if ! jq -e '.phase == "run"' "$work/current-answer.json" >/dev/null; then
+      echo "FAIL: the high-memory cores sample did not compile" >&2
+      cat "$work/current-answer.json" >&2
+      exit 1
+    fi
+    echo "measure: high-memory cores sample compiled"
+  fi
 done
 
 docker logs try-measure 2> "$work/log.txt" >/dev/null || true

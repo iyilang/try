@@ -301,6 +301,19 @@ static void test_budget(void) {
   memset(&c, 0, sizeof c);
   CHECK(memory_verdict(&c, BUDGET_RSS_KIB + 1) == OVER_MEMORY,
         "memory-backed file growth counts against the memory budget");
+  /* This boundary is independent of the implementation constant: the worker
+   * must stop before consuming the instance's scratch and headroom reserve. */
+  memset(&c, 0, sizeof c);
+  c.rss_kib = 1152L * 1024L;
+  CHECK(memory_verdict(&c, 0) == OVER_NONE,
+        "1152 MiB of aggregate resident memory is within the worker budget");
+  CHECK(memory_verdict(&c, 1) == OVER_MEMORY,
+        "aggregate resident memory above 1152 MiB exceeds the worker budget");
+  c.rss_kib = 1024L * 1024L;
+  CHECK(memory_verdict(&c, 128L * 1024L) == OVER_NONE,
+        "RSS and Shmem together at 1152 MiB are within the worker budget");
+  CHECK(memory_verdict(&c, 128L * 1024L + 1) == OVER_MEMORY,
+        "RSS and Shmem together above 1152 MiB exceed the worker budget");
   memset(&c, 0, sizeof c);
   c.broken = 1;
   CHECK(memory_verdict(&c, 0) == OVER_UNREADABLE,
