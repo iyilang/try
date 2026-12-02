@@ -1,0 +1,5 @@
+# Press Format. The formatter is the compiler's own: iyi tool format.
+def  greet( name : String ) : String
+"Merhaba, #{ name }"
+  end
+puts greet( "Ada" )

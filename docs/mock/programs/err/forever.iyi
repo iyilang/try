@@ -1,0 +1,6 @@
+# Never stops. The runner's wall clock does.
+n = 0
+loop do
+  n = (n + 1) % 300_000_000
+  puts "still going" if n == 0
+end

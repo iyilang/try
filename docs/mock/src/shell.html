@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="light dark">
+<title>try iyi</title>
+<!-- The real page also carries a link rel=alternate of type text/markdown to its .md twin (C-T 3); the mock has no files to point at, so its twins are the #/....md routes. -->
+<style>
+%%FONTS%%
+%%STYLE%%
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<aside class="mockbar" aria-label="About this mock">
+  <p>A mock of try.iyi.dev for review. Every output is recorded from iyi 0.22.0, and nothing leaves this page.</p>
+  <p class="mock-ctl"><span id="sim-label">Answers normally</span> <button type="button" data-act="simulate">Simulate a server answer</button></p>
+</aside>
+<header class="top">
+  <a class="mark" href="#/" aria-label="try iyi, the playground">%%NOKTA%%<span class="mk-try">try</span><span class="mk-dom">.iyi.dev</span></a>
+  <button type="button" class="nav-btn" data-act="nav" aria-expanded="false" aria-controls="site-nav">Menu</button>
+  <nav id="site-nav" aria-label="Site" data-open="false">
+    <ul>
+      <li><a href="#/">%%NOKTA%%Playground</a></li>
+      <li><a href="#/examples">%%NOKTA%%Examples</a></li>
+      <li><a href="#/tour">%%NOKTA%%Tour</a></li>
+      <li><a href="#/api">%%NOKTA%%For agents</a></li>
+      <li><a href="#/about">%%NOKTA%%Limits and privacy</a></li>
+    </ul>
+    <p class="top-tools"><span class="ver-top">iyi 0.22.0</span> <button type="button" data-act="theme">Theme: system</button> <button type="button" data-act="keymap-global" aria-keyshortcuts="Shift+Slash">Keys <kbd>?</kbd></button></p>
+  </nav>
+</header>
+<main id="main" tabindex="-1"></main>
+<footer class="foot">
+  <p>This page as Markdown: <a id="twin-foot" href="#/index.md">/index.md</a>. For models: <a href="#/api">llms.txt and the API</a>. The book: <a href="https://iyi-guides.web.app/">iyi guides</a>. The language: <a href="https://iyi.dev/">iyi.dev</a>.</p>
+  <p>Programs run with iyi 0.22.0 on our server. The iyi compiler and these pages are Apache-2.0.</p>
+</footer>
+<p id="copy-status" class="vh" role="status" aria-live="polite"></p>
+
+<dialog id="dlg-keymap" aria-labelledby="km-h">
+  <div class="dlg">
+    <h2 id="km-h">Keys</h2>
+    <table class="keymap"><tbody>
+      <tr><th scope="row"><kbd>Ctrl</kbd> or <kbd>Cmd</kbd> with <kbd>Enter</kbd></th><td>Run, from the editor</td></tr>
+      <tr><th scope="row"><kbd>Ctrl</kbd> <kbd>]</kbd></th><td>Indent the line or the selection</td></tr>
+      <tr><th scope="row"><kbd>Ctrl</kbd> <kbd>[</kbd></th><td>Outdent it</td></tr>
+      <tr><th scope="row"><kbd>Enter</kbd></th><td>New line, keeping this line's indentation</td></tr>
+      <tr><th scope="row"><kbd>Tab</kbd>, <kbd>Shift</kbd> <kbd>Tab</kbd></th><td>Move focus in and out of the editor; never caught</td></tr>
+      <tr><th scope="row"><kbd>Escape</kbd></th><td>From the editor to its buttons</td></tr>
+      <tr><th scope="row"><kbd>?</kbd></th><td>This list, from anywhere outside a text box</td></tr>
+    </tbody></table>
+    <p class="dlg-actions"><button type="button" class="dlg-x" data-close>Close</button></p>
+  </div>
+</dialog>
+
+<dialog id="dlg-share" aria-labelledby="sh-h">
+  <div class="dlg">
+    <h2 id="sh-h">Share this program</h2>
+    <div data-slot="share-body"></div>
+    <p class="dlg-actions"><button type="button" class="dlg-x" data-close>Close</button></p>
+  </div>
+</dialog>
+
+<dialog id="dlg-simulate" aria-labelledby="sim-h">
+  <div class="dlg">
+    <h2 id="sim-h">Simulate a server answer</h2>
+    <p>Mock only. The next Run, Check, Format or Explain answers with the problem you pick, so each refusal can be seen. Rate limiting is also real here: press Run eleven times quickly.</p>
+    <ul class="sim-list">%%SIMULATE%%</ul>
+    <p class="dlg-actions"><button type="button" class="dlg-x" data-close>Done</button></p>
+  </div>
+</dialog>
+
+<script type="application/json" id="data">%%DATA%%</script>
+<script>
+// The skip link targets #main; in a hash-routed mock that hash is a route,
+// so the link moves focus itself. On the real site it is a plain anchor.
+document.addEventListener("click", function (e) {
+  var a = e.target.closest("a.skip");
+  if (!a) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  document.getElementById("main").focus();
+}, true);
+</script>
+<script>
+%%APP%%
+</script>
+</body>
+</html>

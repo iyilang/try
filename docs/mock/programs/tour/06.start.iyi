@@ -1,0 +1,11 @@
+trait Greet
+  abstract def greet : String
+end
+
+struct Cat
+end
+
+impl Greet for Cat
+end
+
+puts Cat.new.greet

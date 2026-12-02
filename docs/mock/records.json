@@ -1,0 +1,809 @@
+{
+ "compiler": "iyi 0.22.0 (built on Crystal 1.22.0-dev [259a875] (2026-11-22))",
+ "recorded_at": "2026-12-01T23:44:46.176Z",
+ "host": "darwin-arm64",
+ "programs": {
+  "ex/errors": {
+   "source": "# An error is a value in the return type, and `case` has to handle it.\nstruct NotANumber\n  def initialize(@text : String)\n  end\nend\n\nimpl Error for NotANumber\n  def message : String\n    \"#{@text.inspect} is not a number\"\n  end\nend\n\ndef parse(text : String) : Int32 | NotANumber\n  text.to_i? || NotANumber.new(text)\nend\n\n[\"12\", \"x\", \"7\"].each do |input|\n  case parse(input)\n  in Int32      then puts \"#{input} doubled is #{it * 2}\"\n  in NotANumber then puts it.message\n  end\nend\n",
+   "stdin": "",
+   "phase": "run",
+   "exit_code": 0,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "12 doubled is 24\n\"x\" is not a number\n7 doubled is 14\n",
+   "stderr": "",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "# An error is a value in the return type, and `case` has to handle it.\nstruct NotANumber\n  def initialize(@text : String)\n  end\nend\n\nimpl Error for NotANumber\n  def message : String\n    \"#{@text.inspect} is not a number\"\n  end\nend\n\ndef parse(text : String) : Int32 | NotANumber\n  text.to_i? || NotANumber.new(text)\nend\n\n[\"12\", \"x\", \"7\"].each do |input|\n  case parse(input)\n  in Int32      then puts \"#{input} doubled is #{it * 2}\"\n  in NotANumber then puts it.message\n  end\nend\n",
+   "duration_ms": {
+    "compile": 397,
+    "run": 2,
+    "total": 399
+   },
+   "check_exit": 0
+  },
+  "ex/fizzbuzz": {
+   "source": "# FizzBuzz, because it is the first thing anybody types.\n(1..15).each do |i|\n  if i % 15 == 0\n    puts \"FizzBuzz\"\n  elsif i % 3 == 0\n    puts \"Fizz\"\n  elsif i % 5 == 0\n    puts \"Buzz\"\n  else\n    puts i\n  end\nend\n",
+   "stdin": "",
+   "phase": "run",
+   "exit_code": 0,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "1\n2\nFizz\n4\nBuzz\nFizz\n7\n8\nFizz\nBuzz\n11\nFizz\n13\n14\nFizzBuzz\n",
+   "stderr": "",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "# FizzBuzz, because it is the first thing anybody types.\n(1..15).each do |i|\n  if i % 15 == 0\n    puts \"FizzBuzz\"\n  elsif i % 3 == 0\n    puts \"Fizz\"\n  elsif i % 5 == 0\n    puts \"Buzz\"\n  else\n    puts i\n  end\nend\n",
+   "duration_ms": {
+    "compile": 178,
+    "run": 2,
+    "total": 180
+   },
+   "check_exit": 0
+  },
+  "ex/hello": {
+   "source": "# Your first line of iyi.\n# Press Run, then change the name.\nname = \"dünya\"\nputs \"Merhaba, #{name}!\"\nputs \"#{name.size} letters in that name\"\n",
+   "stdin": "",
+   "phase": "run",
+   "exit_code": 0,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "Merhaba, dünya!\n5 letters in that name\n",
+   "stderr": "",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "# Your first line of iyi.\n# Press Run, then change the name.\nname = \"dünya\"\nputs \"Merhaba, #{name}!\"\nputs \"#{name.size} letters in that name\"\n",
+   "duration_ms": {
+    "compile": 251,
+    "run": 3,
+    "total": 254
+   },
+   "check_exit": 0
+  },
+  "ex/shapes": {
+   "source": "# Two structs behind one trait, a list typed by the trait.\n# From share/iyi/samples/shapes.iyi (Apache-2.0).\ntrait Shape\n  abstract def area : Float64\n  abstract def name : String\nend\n\nstruct Circle\n  def initialize(@radius : Float64)\n  end\nend\n\nimpl Shape for Circle\n  def area : Float64\n    3.14159 * @radius * @radius\n  end\n\n  def name : String\n    \"circle\"\n  end\nend\n\nstruct Rect\n  def initialize(@width : Float64, @height : Float64)\n  end\nend\n\nimpl Shape for Rect\n  def area : Float64\n    @width * @height\n  end\n\n  def name : String\n    \"rect\"\n  end\nend\n\nshapes = [Circle.new(1.0), Rect.new(2.0, 3.0)] of Shape\nshapes.each { |shape| puts \"#{shape.name}: #{shape.area.round(2)}\" }\nputs shapes.sum { |shape| shape.area }.round(1)\nputs shapes.max_by { |shape| shape.area }.name\n",
+   "stdin": "",
+   "phase": "run",
+   "exit_code": 0,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "circle: 3.14\nrect: 6.0\n9.1\nrect\n",
+   "stderr": "",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "# Two structs behind one trait, a list typed by the trait.\n# From share/iyi/samples/shapes.iyi (Apache-2.0).\ntrait Shape\n  abstract def area : Float64\n  abstract def name : String\nend\n\nstruct Circle\n  def initialize(@radius : Float64)\n  end\nend\n\nimpl Shape for Circle\n  def area : Float64\n    3.14159 * @radius * @radius\n  end\n\n  def name : String\n    \"circle\"\n  end\nend\n\nstruct Rect\n  def initialize(@width : Float64, @height : Float64)\n  end\nend\n\nimpl Shape for Rect\n  def area : Float64\n    @width * @height\n  end\n\n  def name : String\n    \"rect\"\n  end\nend\n\nshapes = [Circle.new(1.0), Rect.new(2.0, 3.0)] of Shape\nshapes.each { |shape| puts \"#{shape.name}: #{shape.area.round(2)}\" }\nputs shapes.sum { |shape| shape.area }.round(1)\nputs shapes.max_by { |shape| shape.area }.name\n",
+   "duration_ms": {
+    "compile": 516,
+    "run": 2,
+    "total": 518
+   },
+   "check_exit": 0
+  },
+  "ex/stdin": {
+   "source": "# Reads the input box, one line at a time, until it runs out.\ncount = 0\nwhile line = STDIN.gets\n  count += 1\n  puts \"#{count}: #{line.upcase}\"\nend\nputs \"#{count} lines\"\n",
+   "stdin": "iyi\nsoft-i\ngood\n",
+   "phase": "run",
+   "exit_code": 0,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "1: IYI\n2: SOFT-I\n3: GOOD\n3 lines\n",
+   "stderr": "",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "# Reads the input box, one line at a time, until it runs out.\ncount = 0\nwhile line = STDIN.gets\n  count += 1\n  puts \"#{count}: #{line.upcase}\"\nend\nputs \"#{count} lines\"\n",
+   "duration_ms": {
+    "compile": 199,
+    "run": 3,
+    "total": 202
+   },
+   "check_exit": 0
+  },
+  "ex/untidy": {
+   "source": "# Press Format. The formatter is the compiler's own: iyi tool format.\ndef  greet( name : String ) : String\n\"Merhaba, #{ name }\"\n  end\nputs greet( \"Ada\" )\n",
+   "stdin": "",
+   "phase": "run",
+   "exit_code": 0,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "Merhaba, Ada\n",
+   "stderr": "",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "# Press Format. The formatter is the compiler's own: iyi tool format.\ndef greet(name : String) : String\n  \"Merhaba, #{name}\"\nend\n\nputs greet(\"Ada\")\n",
+   "duration_ms": {
+    "compile": 200,
+    "run": 2,
+    "total": 202
+   },
+   "check_exit": 0
+  },
+  "ex/untidy.formatted": {
+   "source": "# Press Format. The formatter is the compiler's own: iyi tool format.\ndef greet(name : String) : String\n  \"Merhaba, #{name}\"\nend\n\nputs greet(\"Ada\")\n",
+   "stdin": "",
+   "phase": "run",
+   "exit_code": 0,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "Merhaba, Ada\n",
+   "stderr": "",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "# Press Format. The formatter is the compiler's own: iyi tool format.\ndef greet(name : String) : String\n  \"Merhaba, #{name}\"\nend\n\nputs greet(\"Ada\")\n",
+   "duration_ms": {
+    "compile": 193,
+    "run": 2,
+    "total": 195
+   },
+   "check_exit": 0
+  },
+  "ex/words": {
+   "source": "# Count the words in a sentence and print the three most frequent.\ntext = \"the cat sat on the mat; the mat sat under the cat. THE END\"\nword = \"\"\nwords = [] of String\ntext.each_char do |c|\n  if c.alphanumeric?\n    word = word + c.to_s\n  elsif !word.empty?\n    words << word.downcase\n    word = \"\"\n  end\nend\nwords << word.downcase unless word.empty?\n\nfrequency = {} of String => Int32\nwords.each { |w| frequency[w] = (frequency[w]? || 0) + 1 }\npairs = [] of Tuple(String, Int32)\nfrequency.each { |w, n| pairs << {w, n} }\npairs.sort_in_place_by { |pair| -pair[1] }\npairs.first(3).each { |pair| puts \"#{pair[0].ljust(5)} #{pair[1]}\" }\n",
+   "stdin": "",
+   "phase": "run",
+   "exit_code": 0,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "the   5\ncat   2\nsat   2\n",
+   "stderr": "",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "# Count the words in a sentence and print the three most frequent.\ntext = \"the cat sat on the mat; the mat sat under the cat. THE END\"\nword = \"\"\nwords = [] of String\ntext.each_char do |c|\n  if c.alphanumeric?\n    word = word + c.to_s\n  elsif !word.empty?\n    words << word.downcase\n    word = \"\"\n  end\nend\nwords << word.downcase unless word.empty?\n\nfrequency = {} of String => Int32\nwords.each { |w| frequency[w] = (frequency[w]? || 0) + 1 }\npairs = [] of Tuple(String, Int32)\nfrequency.each { |w, n| pairs << {w, n} }\npairs.sort_in_place_by { |pair| -pair[1] }\npairs.first(3).each { |pair| puts \"#{pair[0].ljust(5)} #{pair[1]}\" }\n",
+   "duration_ms": {
+    "compile": 225,
+    "run": 2,
+    "total": 227
+   },
+   "check_exit": 0
+  },
+  "ex/workers": {
+   "source": "# A pool of three workers over six jobs. The group's end waits for\n# every worker: none outlives the scope that started it (SPEC III.4.1).\n# From share/iyi/samples/workers.iyi (Apache-2.0).\njobs = Channel(Int32).new(8)\nresults = Channel(Int32).new(8)\n\ngroup do |g|\n  3.times do\n    g.spawn do\n      loop do\n        case jobs.receive\n        in Int32         then results.send(it * it)\n        in ChannelClosed then break\n        in Cancelled     then break\n        end\n      end\n      0\n    end\n  end\n\n  g.spawn do\n    (1..6).each { |n| jobs.send(n) }\n    jobs.close\n    0\n  end\n\n  total = 0\n  6.times do\n    case results.receive\n    in Int32         then total += it\n    in ChannelClosed then break\n    in Cancelled     then break\n    end\n  end\n  puts \"sum of squares, 1 to 6: #{total}\"\nend\n",
+   "stdin": "",
+   "phase": "run",
+   "exit_code": 0,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "sum of squares, 1 to 6: 91\n",
+   "stderr": "",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "# A pool of three workers over six jobs. The group's end waits for\n# every worker: none outlives the scope that started it (SPEC III.4.1).\n# From share/iyi/samples/workers.iyi (Apache-2.0).\njobs = Channel(Int32).new(8)\nresults = Channel(Int32).new(8)\n\ngroup do |g|\n  3.times do\n    g.spawn do\n      loop do\n        case jobs.receive\n        in Int32         then results.send(it * it)\n        in ChannelClosed then break\n        in Cancelled     then break\n        end\n      end\n      0\n    end\n  end\n\n  g.spawn do\n    (1..6).each { |n| jobs.send(n) }\n    jobs.close\n    0\n  end\n\n  total = 0\n  6.times do\n    case results.receive\n    in Int32         then total += it\n    in ChannelClosed then break\n    in Cancelled     then break\n    end\n  end\n  puts \"sum of squares, 1 to 6: #{total}\"\nend\n",
+   "duration_ms": {
+    "compile": 264,
+    "run": 4,
+    "total": 268
+   },
+   "check_exit": 0
+  },
+  "err/flood": {
+   "source": "# Prints far more than the 65,536-byte output cap.\n(1..20000).each { |i| puts \"line #{i} of twenty thousand\" }\n",
+   "stdin": "",
+   "phase": "run",
+   "exit_code": 0,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "line 1 of twenty thousand\nline 2 of twenty thousand\nline 3 of twenty thousand\nline 4 of twenty thousand\nline 5 of twenty thousand\nline 6 of twenty thousand\nline 7 of twenty thousand\nline 8 of twenty thousand\nline 9 of twenty thousand\nline 10 of twenty thousand\nline 11 of twenty thousand\nline 12 of twenty thousand\nline 13 of twenty thousand\nline 14 of twenty thousand\nline 15 of twenty thousand\nline 16 of twenty thousand\nline 17 of twenty thousand\nline 18 of twenty thousand\nline 19 of twenty thousand\nline 20 of twenty thousand\nline 21 of twenty thousand\nline 22 of twenty thousand\nline 23 of twenty thousand\nline 24 of twenty thousand\nline 25 of twenty thousand\nline 26 of twenty thousand\nline 27 of twenty thousand\nline 28 of twenty thousand\nline 29 of twenty thousand\nline 30 of twenty thousand\nline 31 of twenty thousand\nline 32 of twenty thousand\nline 33 of twenty thousand\nline 34 of twenty thousand\nline 35 of twenty thousand\nline 36 of twenty thousand\nline 37 of twenty thousand\nline 38 of twenty thousand\nline 39 of twenty thousand\nline 40 of twenty thousand\nline 41 of twenty thousand\nline 42 of twenty thousand\nline 43 of twenty thousand\nline 44 of twenty thousand\nline 45 of twenty thousand\nline 46 of twenty thousand\nline 47 of twenty thousand\nline 48 of twenty thousand\nline 49 of twenty thousand\nline 50 of twenty thousand\nline 51 of twenty thousand\nline 52 of twenty thousand\nline 53 of twenty thousand\nline 54 of twenty thousand\nline 55 of twenty thousand\nline 56 of twenty thousand\nline 57 of twenty thousand\nline 58 of twenty thousand\nline 59 of twenty thousand\nline 60 of twenty thousand\nline 61 of twenty thousand\nline 62 of twenty thousand\nline 63 of twenty thousand\nline 64 of twenty thousand\nline 65 of twenty thousand\nline 66 of twenty thousand\nline 67 of twenty thousand\nline 68 of twenty thousand\nline 69 of twenty thousand\nline 70 of twenty thousand\nline 71 of twenty thousand\nline 72 of twenty thousand\nline 73 of twenty thousand\nline 74 of twenty thousand\nline 75 of twenty thousand\nline 76 of twenty thousand\nline 77 of twenty thousand\nline 78 of twenty thousand\nline 79 of twenty thousand\nline 80 of twenty thousand\nline 81 of twenty thousand\nline 82 of twenty thousand\nline 83 of twenty thousand\nline 84 of twenty thousand\nline 85 of twenty thousand\nline 86 of twenty thousand\nline 87 of twenty thousand\nline 88 of twenty thousand\nline 89 of twenty thousand\nline 90 of twenty thousand\nline 91 of twenty thousand\nline 92 of twenty thousand\nline 93 of twenty thousand\nline 94 of twenty thousand\nline 95 of twenty thousand\nline 96 of twenty thousand\nline 97 of twenty thousand\nline 98 of twenty thousand\nline 99 of twenty thousand\nline 100 of twenty thousand\nline 101 of twenty thousand\nline 102 of twenty thousand\nline 103 of twenty thousand\nline 104 of twenty thousand\nline 105 of twenty thousand\nline 106 of twenty thousand\nline 107 of twenty thousand\nline 108 of twenty thousand\nline 109 of twenty thousand\nline 110 of twenty thousand\nline 111 of twenty thousand\nline 112 of twenty thousand\nline 113 of twenty thousand\nline 114 of twenty thousand\nline 115 of twenty thousand\nline 116 of twenty thousand\nline 117 of twenty thousand\nline 118 of twenty thousand\nline 119 of twenty thousand\nline 120 of twenty thousand\nline 121 of twenty thousand\nline 122 of twenty thousand\nline 123 of twenty thousand\nline 124 of twenty thousand\nline 125 of twenty thousand\nline 126 of twenty thousand\nline 127 of twenty thousand\nline 128 of twenty thousand\nline 129 of twenty thousand\nline 130 of twenty thousand\nline 131 of twenty thousand\nline 132 of twenty thousand\nline 133 of twenty thousand\nline 134 of twenty thousand\nline 135 of twenty thousand\nline 136 of twenty thousand\nline 137 of twenty thousand\nline 138 of twenty thousand\nline 139 of twenty thousand\nline 140 of twenty thousand\nline 141 of twenty thousand\nline 142 of twenty thousand\nline 143 of twenty thousand\nline 144 of twenty thousand\nline 145 of twenty thousand\nline 146 of twenty thousand\nline 147 of twenty thousand\nline 148 of twenty thousand\nline 149 of twenty thousand\nline 150 of twenty thousand\nline 151 of twenty thousand\nline 152 of twenty thousand\nline 153 of twenty thousand\nline 154 of twenty thousand\nline 155 of twenty thousand\nline 156 of twenty thousand\nline 157 of twenty thousand\nline 158 of twenty thousand\nline 159 of twenty thousand\nline 160 of twenty thousand\nline 161 of twenty thousand\nline 162 of twenty thousand\nline 163 of twenty thousand\nline 164 of twenty thousand\nline 165 of twenty thousand\nline 166 of twenty thousand\nline 167 of twenty thousand\nline 168 of twenty thousand\nline 169 of twenty thousand\nline 170 of twenty thousand\nline 171 of twenty thousand\nline 172 of twenty thousand\nline 173 of twenty thousand\nline 174 of twenty thousand\nline 175 of twenty thousand\nline 176 of twenty thousand\nline 177 of twenty thousand\nline 178 of twenty thousand\nline 179 of twenty thousand\nline 180 of twenty thousand\nline 181 of twenty thousand\nline 182 of twenty thousand\nline 183 of twenty thousand\nline 184 of twenty thousand\nline 185 of twenty thousand\nline 186 of twenty thousand\nline 187 of twenty thousand\nline 188 of twenty thousand\nline 189 of twenty thousand\nline 190 of twenty thousand\nline 191 of twenty thousand\nline 192 of twenty thousand\nline 193 of twenty thousand\nline 194 of twenty thousand\nline 195 of twenty thousand\nline 196 of twenty thousand\nline 197 of twenty thousand\nline 198 of twenty thousand\nline 199 of twenty thousand\nline 200 of twenty thousand\nline 201 of twenty thousand\nline 202 of twenty thousand\nline 203 of twenty thousand\nline 204 of twenty thousand\nline 205 of twenty thousand\nline 206 of twenty thousand\nline 207 of twenty thousand\nline 208 of twenty thousand\nline 209 of twenty thousand\nline 210 of twenty thousand\nline 211 of twenty thousand\nline 212 of twenty thousand\nline 213 of twenty thousand\nline 214 of twenty thousand\nline 215 of twenty thousand\nline 216 of twenty thousand\nline 217 of twenty thousand\nline 218 of twenty thousand\nline 219 of twenty thousand\nline 220 of twenty thousand\nline 221 of twenty thousand\nline 222 of twenty thousand\nline 223 of twenty thousand\nline 224 of twenty thousand\nline 225 of twenty thousand\nline 226 of twenty thousand\nline 227 of twenty thousand\nline 228 of twenty thousand\nline 229 of twenty thousand\nline 230 of twenty thousand\nline 231 of twenty thousand\nline 232 of twenty thousand\nline 233 of twenty thousand\nline 234 of twenty thousand\nline 235 of twenty thousand\nline 236 of twenty thousand\nline 237 of twenty thousand\nline 238 of twenty thousand\nline 239 of twenty thousand\nline 240 of twenty thousand\nline 241 of twenty thousand\nline 242 of twenty thousand\nline 243 of twenty thousand\nline 244 of twenty thousand\nline 245 of twenty thousand\nline 246 of twenty thousand\nline 247 of twenty thousand\nline 248 of twenty thousand\nline 249 of twenty thousand\nline 250 of twenty thousand\nline 251 of twenty thousand\nline 252 of twenty thousand\nline 253 of twenty thousand\nline 254 of twenty thousand\nline 255 of twenty thousand\nline 256 of twenty thousand\nline 257 of twenty thousand\nline 258 of twenty thousand\nline 259 of twenty thousand\nline 260 of twenty thousand\nline 261 of twenty thousand\nline 262 of twenty thousand\nline 263 of twenty thousand\nline 264 of twenty thousand\nline 265 of twenty thousand\nline 266 of twenty thousand\nline 267 of twenty thousand\nline 268 of twenty thousand\nline 269 of twenty thousand\nline 270 of twenty thousand\nline 271 of twenty thousand\nline 272 of twenty thousand\nline 273 of twenty thousand\nline 274 of twenty thousand\nline 275 of twenty thousand\nline 276 of twenty thousand\nline 277 of twenty thousand\nline 278 of twenty thousand\nline 279 of twenty thousand\nline 280 of twenty thousand\nline 281 of twenty thousand\nline 282 of twenty thousand\nline 283 of twenty thousand\nline 284 of twenty thousand\nline 285 of twenty thousand\nline 286 of twenty thousand\nline 287 of twenty thousand\nline 288 of twenty thousand\nline 289 of twenty thousand\nline 290 of twenty thousand\nline 291 of twenty thousand\nline 292 of twenty thousand\nline 293 of twenty thousand\nline 294 of twenty thousand\nline 295 of twenty thousand\nline 296 of twenty thousand\nline 297 of twenty thousand\nline 298 of twenty thousand\nline 299 of twenty thousand\nline 300 of twenty thousand\nline 301 of twenty thousand\nline 302 of twenty thousand\nline 303 of twenty thousand\nline 304 of twenty thousand\nline 305 of twenty thousand\nline 306 of twenty thousand\nline 307 of twenty thousand\nline 308 of twenty thousand\nline 309 of twenty thousand\nline 310 of twenty thousand\nline 311 of twenty thousand\nline 312 of twenty thousand\nline 313 of twenty thousand\nline 314 of twenty thousand\nline 315 of twenty thousand\nline 316 of twenty thousand\nline 317 of twenty thousand\nline 318 of twenty thousand\nline 319 of twenty thousand\nline 320 of twenty thousand\nline 321 of twenty thousand\nline 322 of twenty thousand\nline 323 of twenty thousand\nline 324 of twenty thousand\nline 325 of twenty thousand\nline 326 of twenty thousand\nline 327 of twenty thousand\nline 328 of twenty thousand\nline 329 of twenty thousand\nline 330 of twenty thousand\nline 331 of twenty thousand\nline 332 of twenty thousand\nline 333 of twenty thousand\nline 334 of twenty thousand\nline 335 of twenty thousand\nline 336 of twenty thousand\nline 337 of twenty thousand\nline 338 of twenty thousand\nline 339 of twenty thousand\nline 340 of twenty thousand\nline 341 of twenty thousand\nline 342 of twenty thousand\nline 343 of twenty thousand\nline 344 of twenty thousand\nline 345 of twenty thousand\nline 346 of twenty thousand\nline 347 of twenty thousand\nline 348 of twenty thousand\nline 349 of twenty thousand\nline 350 of twenty thousand\nline 351 of twenty thousand\nline 352 of twenty thousand\nline 353 of twenty thousand\nline 354 of twenty thousand\nline 355 of twenty thousand\nline 356 of twenty thousand\nline 357 of twenty thousand\nline 358 of twenty thousand\nline 359 of twenty thousand\nline 360 of twenty thousand\nline 361 of twenty thousand\nline 362 of twenty thousand\nline 363 of twenty thousand\nline 364 of twenty thousand\nline 365 of twenty thousand\nline 366 of twenty thousand\nline 367 of twenty thousand\nline 368 of twenty thousand\nline 369 of twenty thousand\nline 370 of twenty thousand\nline 371 of twenty thousand\nline 372 of twenty thousand\nline 373 of twenty thousand\nline 374 of twenty thousand\nline 375 of twenty thousand\nline 376 of twenty thousand\nline 377 of twenty thousand\nline 378 of twenty thousand\nline 379 of twenty thousand\nline 380 of twenty thousand\nline 381 of twenty thousand\nline 382 of twenty thousand\nline 383 of twenty thousand\nline 384 of twenty thousand\nline 385 of twenty thousand\nline 386 of twenty thousand\nline 387 of twenty thousand\nline 388 of twenty thousand\nline 389 of twenty thousand\nline 390 of twenty thousand\nline 391 of twenty thousand\nline 392 of twenty thousand\nline 393 of twenty thousand\nline 394 of twenty thousand\nline 395 of twenty thousand\nline 396 of twenty thousand\nline 397 of twenty thousand\nline 398 of twenty thousand\nline 399 of twenty thousand\nline 400 of twenty thousand\nline 401 of twenty thousand\nline 402 of twenty thousand\nline 403 of twenty thousand\nline 404 of twenty thousand\nline 405 of twenty thousand\nline 406 of twenty thousand\nline 407 of twenty thousand\nline 408 of twenty thousand\nline 409 of twenty thousand\nline 410 of twenty thousand\nline 411 of twenty thousand\nline 412 of twenty thousand\nline 413 of twenty thousand\nline 414 of twenty thousand\nline 415 of twenty thousand\nline 416 of twenty thousand\nline 417 of twenty thousand\nline 418 of twenty thousand\nline 419 of twenty thousand\nline 420 of twenty thousand\nline 421 of twenty thousand\nline 422 of twenty thousand\nline 423 of twenty thousand\nline 424 of twenty thousand\nline 425 of twenty thousand\nline 426 of twenty thousand\nline 427 of twenty thousand\nline 428 of twenty thousand\nline 429 of twenty thousand\nline 430 of twenty thousand\nline 431 of twenty thousand\nline 432 of twenty thousand\nline 433 of twenty thousand\nline 434 of twenty thousand\nline 435 of twenty thousand\nline 436 of twenty thousand\nline 437 of twenty thousand\nline 438 of twenty thousand\nline 439 of twenty thousand\nline 440 of twenty thousand\nline 441 of twenty thousand\nline 442 of twenty thousand\nline 443 of twenty thousand\nline 444 of twenty thousand\nline 445 of twenty thousand\nline 446 of twenty thousand\nline 447 of twenty thousand\nline 448 of twenty thousand\nline 449 of twenty thousand\nline 450 of twenty thousand\nline 451 of twenty thousand\nline 452 of twenty thousand\nline 453 of twenty thousand\nline 454 of twenty thousand\nline 455 of twenty thousand\nline 456 of twenty thousand\nline 457 of twenty thousand\nline 458 of twenty thousand\nline 459 of twenty thousand\nline 460 of twenty thousand\nline 461 of twenty thousand\nline 462 of twenty thousand\nline 463 of twenty thousand\nline 464 of twenty thousand\nline 465 of twenty thousand\nline 466 of twenty thousand\nline 467 of twenty thousand\nline 468 of twenty thousand\nline 469 of twenty thousand\nline 470 of twenty thousand\nline 471 of twenty thousand\nline 472 of twenty thousand\nline 473 of twenty thousand\nline 474 of twenty thousand\nline 475 of twenty thousand\nline 476 of twenty thousand\nline 477 of twenty thousand\nline 478 of twenty thousand\nline 479 of twenty thousand\nline 480 of twenty thousand\nline 481 of twenty thousand\nline 482 of twenty thousand\nline 483 of twenty thousand\nline 484 of twenty thousand\nline 485 of twenty thousand\nline 486 of twenty thousand\nline 487 of twenty thousand\nline 488 of twenty thousand\nline 489 of twenty thousand\nline 490 of twenty thousand\nline 491 of twenty thousand\nline 492 of twenty thousand\nline 493 of twenty thousand\nline 494 of twenty thousand\nline 495 of twenty thousand\nline 496 of twenty thousand\nline 497 of twenty thousand\nline 498 of twenty thousand\nline 499 of twenty thousand\nline 500 of twenty thousand\nline 501 of twenty thousand\nline 502 of twenty thousand\nline 503 of twenty thousand\nline 504 of twenty thousand\nline 505 of twenty thousand\nline 506 of twenty thousand\nline 507 of twenty thousand\nline 508 of twenty thousand\nline 509 of twenty thousand\nline 510 of twenty thousand\nline 511 of twenty thousand\nline 512 of twenty thousand\nline 513 of twenty thousand\nline 514 of twenty thousand\nline 515 of twenty thousand\nline 516 of twenty thousand\nline 517 of twenty thousand\nline 518 of twenty thousand\nline 519 of twenty thousand\nline 520 of twenty thousand\nline 521 of twenty thousand\nline 522 of twenty thousand\nline 523 of twenty thousand\nline 524 of twenty thousand\nline 525 of twenty thousand\nline 526 of twenty thousand\nline 527 of twenty thousand\nline 528 of twenty thousand\nline 529 of twenty thousand\nline 530 of twenty thousand\nline 531 of twenty thousand\nline 532 of twenty thousand\nline 533 of twenty thousand\nline 534 of twenty thousand\nline 535 of twenty thousand\nline 536 of twenty thousand\nline 537 of twenty thousand\nline 538 of twenty thousand\nline 539 of twenty thousand\nline 540 of twenty thousand\nline 541 of twenty thousand\nline 542 of twenty thousand\nline 543 of twenty thousand\nline 544 of twenty thousand\nline 545 of twenty thousand\nline 546 of twenty thousand\nline 547 of twenty thousand\nline 548 of twenty thousand\nline 549 of twenty thousand\nline 550 of twenty thousand\nline 551 of twenty thousand\nline 552 of twenty thousand\nline 553 of twenty thousand\nline 554 of twenty thousand\nline 555 of twenty thousand\nline 556 of twenty thousand\nline 557 of twenty thousand\nline 558 of twenty thousand\nline 559 of twenty thousand\nline 560 of twenty thousand\nline 561 of twenty thousand\nline 562 of twenty thousand\nline 563 of twenty thousand\nline 564 of twenty thousand\nline 565 of twenty thousand\nline 566 of twenty thousand\nline 567 of twenty thousand\nline 568 of twenty thousand\nline 569 of twenty thousand\nline 570 of twenty thousand\nline 571 of twenty thousand\nline 572 of twenty thousand\nline 573 of twenty thousand\nline 574 of twenty thousand\nline 575 of twenty thousand\nline 576 of twenty thousand\nline 577 of twenty thousand\nline 578 of twenty thousand\nline 579 of twenty thousand\nline 580 of twenty thousand\nline 581 of twenty thousand\nline 582 of twenty thousand\nline 583 of twenty thousand\nline 584 of twenty thousand\nline 585 of twenty thousand\nline 586 of twenty thousand\nline 587 of twenty thousand\nline 588 of twenty thousand\nline 589 of twenty thousand\nline 590 of twenty thousand\nline 591 of twenty thousand\nline 592 of twenty thousand\nline 593 of twenty thousand\nline 594 of twenty thousand\nline 595 of twenty thousand\nline 596 of twenty thousand\nline 597 of twenty thousand\nline 598 of twenty thousand\nline 599 of twenty thousand\nline 600 of twenty thousand\nline 601 of twenty thousand\nline 602 of twenty thousand\nline 603 of twenty thousand\nline 604 of twenty thousand\nline 605 of twenty thousand\nline 606 of twenty thousand\nline 607 of twenty thousand\nline 608 of twenty thousand\nline 609 of twenty thousand\nline 610 of twenty thousand\nline 611 of twenty thousand\nline 612 of twenty thousand\nline 613 of twenty thousand\nline 614 of twenty thousand\nline 615 of twenty thousand\nline 616 of twenty thousand\nline 617 of twenty thousand\nline 618 of twenty thousand\nline 619 of twenty thousand\nline 620 of twenty thousand\nline 621 of twenty thousand\nline 622 of twenty thousand\nline 623 of twenty thousand\nline 624 of twenty thousand\nline 625 of twenty thousand\nline 626 of twenty thousand\nline 627 of twenty thousand\nline 628 of twenty thousand\nline 629 of twenty thousand\nline 630 of twenty thousand\nline 631 of twenty thousand\nline 632 of twenty thousand\nline 633 of twenty thousand\nline 634 of twenty thousand\nline 635 of twenty thousand\nline 636 of twenty thousand\nline 637 of twenty thousand\nline 638 of twenty thousand\nline 639 of twenty thousand\nline 640 of twenty thousand\nline 641 of twenty thousand\nline 642 of twenty thousand\nline 643 of twenty thousand\nline 644 of twenty thousand\nline 645 of twenty thousand\nline 646 of twenty thousand\nline 647 of twenty thousand\nline 648 of twenty thousand\nline 649 of twenty thousand\nline 650 of twenty thousand\nline 651 of twenty thousand\nline 652 of twenty thousand\nline 653 of twenty thousand\nline 654 of twenty thousand\nline 655 of twenty thousand\nline 656 of twenty thousand\nline 657 of twenty thousand\nline 658 of twenty thousand\nline 659 of twenty thousand\nline 660 of twenty thousand\nline 661 of twenty thousand\nline 662 of twenty thousand\nline 663 of twenty thousand\nline 664 of twenty thousand\nline 665 of twenty thousand\nline 666 of twenty thousand\nline 667 of twenty thousand\nline 668 of twenty thousand\nline 669 of twenty thousand\nline 670 of twenty thousand\nline 671 of twenty thousand\nline 672 of twenty thousand\nline 673 of twenty thousand\nline 674 of twenty thousand\nline 675 of twenty thousand\nline 676 of twenty thousand\nline 677 of twenty thousand\nline 678 of twenty thousand\nline 679 of twenty thousand\nline 680 of twenty thousand\nline 681 of twenty thousand\nline 682 of twenty thousand\nline 683 of twenty thousand\nline 684 of twenty thousand\nline 685 of twenty thousand\nline 686 of twenty thousand\nline 687 of twenty thousand\nline 688 of twenty thousand\nline 689 of twenty thousand\nline 690 of twenty thousand\nline 691 of twenty thousand\nline 692 of twenty thousand\nline 693 of twenty thousand\nline 694 of twenty thousand\nline 695 of twenty thousand\nline 696 of twenty thousand\nline 697 of twenty thousand\nline 698 of twenty thousand\nline 699 of twenty thousand\nline 700 of twenty thousand\nline 701 of twenty thousand\nline 702 of twenty thousand\nline 703 of twenty thousand\nline 704 of twenty thousand\nline 705 of twenty thousand\nline 706 of twenty thousand\nline 707 of twenty thousand\nline 708 of twenty thousand\nline 709 of twenty thousand\nline 710 of twenty thousand\nline 711 of twenty thousand\nline 712 of twenty thousand\nline 713 of twenty thousand\nline 714 of twenty thousand\nline 715 of twenty thousand\nline 716 of twenty thousand\nline 717 of twenty thousand\nline 718 of twenty thousand\nline 719 of twenty thousand\nline 720 of twenty thousand\nline 721 of twenty thousand\nline 722 of twenty thousand\nline 723 of twenty thousand\nline 724 of twenty thousand\nline 725 of twenty thousand\nline 726 of twenty thousand\nline 727 of twenty thousand\nline 728 of twenty thousand\nline 729 of twenty thousand\nline 730 of twenty thousand\nline 731 of twenty thousand\nline 732 of twenty thousand\nline 733 of twenty thousand\nline 734 of twenty thousand\nline 735 of twenty thousand\nline 736 of twenty thousand\nline 737 of twenty thousand\nline 738 of twenty thousand\nline 739 of twenty thousand\nline 740 of twenty thousand\nline 741 of twenty thousand\nline 742 of twenty thousand\nline 743 of twenty thousand\nline 744 of twenty thousand\nline 745 of twenty thousand\nline 746 of twenty thousand\nline 747 of twenty thousand\nline 748 of twenty thousand\nline 749 of twenty thousand\nline 750 of twenty thousand\nline 751 of twenty thousand\nline 752 of twenty thousand\nline 753 of twenty thousand\nline 754 of twenty thousand\nline 755 of twenty thousand\nline 756 of twenty thousand\nline 757 of twenty thousand\nline 758 of twenty thousand\nline 759 of twenty thousand\nline 760 of twenty thousand\nline 761 of twenty thousand\nline 762 of twenty thousand\nline 763 of twenty thousand\nline 764 of twenty thousand\nline 765 of twenty thousand\nline 766 of twenty thousand\nline 767 of twenty thousand\nline 768 of twenty thousand\nline 769 of twenty thousand\nline 770 of twenty thousand\nline 771 of twenty thousand\nline 772 of twenty thousand\nline 773 of twenty thousand\nline 774 of twenty thousand\nline 775 of twenty thousand\nline 776 of twenty thousand\nline 777 of twenty thousand\nline 778 of twenty thousand\nline 779 of twenty thousand\nline 780 of twenty thousand\nline 781 of twenty thousand\nline 782 of twenty thousand\nline 783 of twenty thousand\nline 784 of twenty thousand\nline 785 of twenty thousand\nline 786 of twenty thousand\nline 787 of twenty thousand\nline 788 of twenty thousand\nline 789 of twenty thousand\nline 790 of twenty thousand\nline 791 of twenty thousand\nline 792 of twenty thousand\nline 793 of twenty thousand\nline 794 of twenty thousand\nline 795 of twenty thousand\nline 796 of twenty thousand\nline 797 of twenty thousand\nline 798 of twenty thousand\nline 799 of twenty thousand\nline 800 of twenty thousand\nline 801 of twenty thousand\nline 802 of twenty thousand\nline 803 of twenty thousand\nline 804 of twenty thousand\nline 805 of twenty thousand\nline 806 of twenty thousand\nline 807 of twenty thousand\nline 808 of twenty thousand\nline 809 of twenty thousand\nline 810 of twenty thousand\nline 811 of twenty thousand\nline 812 of twenty thousand\nline 813 of twenty thousand\nline 814 of twenty thousand\nline 815 of twenty thousand\nline 816 of twenty thousand\nline 817 of twenty thousand\nline 818 of twenty thousand\nline 819 of twenty thousand\nline 820 of twenty thousand\nline 821 of twenty thousand\nline 822 of twenty thousand\nline 823 of twenty thousand\nline 824 of twenty thousand\nline 825 of twenty thousand\nline 826 of twenty thousand\nline 827 of twenty thousand\nline 828 of twenty thousand\nline 829 of twenty thousand\nline 830 of twenty thousand\nline 831 of twenty thousand\nline 832 of twenty thousand\nline 833 of twenty thousand\nline 834 of twenty thousand\nline 835 of twenty thousand\nline 836 of twenty thousand\nline 837 of twenty thousand\nline 838 of twenty thousand\nline 839 of twenty thousand\nline 840 of twenty thousand\nline 841 of twenty thousand\nline 842 of twenty thousand\nline 843 of twenty thousand\nline 844 of twenty thousand\nline 845 of twenty thousand\nline 846 of twenty thousand\nline 847 of twenty thousand\nline 848 of twenty thousand\nline 849 of twenty thousand\nline 850 of twenty thousand\nline 851 of twenty thousand\nline 852 of twenty thousand\nline 853 of twenty thousand\nline 854 of twenty thousand\nline 855 of twenty thousand\nline 856 of twenty thousand\nline 857 of twenty thousand\nline 858 of twenty thousand\nline 859 of twenty thousand\nline 860 of twenty thousand\nline 861 of twenty thousand\nline 862 of twenty thousand\nline 863 of twenty thousand\nline 864 of twenty thousand\nline 865 of twenty thousand\nline 866 of twenty thousand\nline 867 of twenty thousand\nline 868 of twenty thousand\nline 869 of twenty thousand\nline 870 of twenty thousand\nline 871 of twenty thousand\nline 872 of twenty thousand\nline 873 of twenty thousand\nline 874 of twenty thousand\nline 875 of twenty thousand\nline 876 of twenty thousand\nline 877 of twenty thousand\nline 878 of twenty thousand\nline 879 of twenty thousand\nline 880 of twenty thousand\nline 881 of twenty thousand\nline 882 of twenty thousand\nline 883 of twenty thousand\nline 884 of twenty thousand\nline 885 of twenty thousand\nline 886 of twenty thousand\nline 887 of twenty thousand\nline 888 of twenty thousand\nline 889 of twenty thousand\nline 890 of twenty thousand\nline 891 of twenty thousand\nline 892 of twenty thousand\nline 893 of twenty thousand\nline 894 of twenty thousand\nline 895 of twenty thousand\nline 896 of twenty thousand\nline 897 of twenty thousand\nline 898 of twenty thousand\nline 899 of twenty thousand\nline 900 of twenty thousand\nline 901 of twenty thousand\nline 902 of twenty thousand\nline 903 of twenty thousand\nline 904 of twenty thousand\nline 905 of twenty thousand\nline 906 of twenty thousand\nline 907 of twenty thousand\nline 908 of twenty thousand\nline 909 of twenty thousand\nline 910 of twenty thousand\nline 911 of twenty thousand\nline 912 of twenty thousand\nline 913 of twenty thousand\nline 914 of twenty thousand\nline 915 of twenty thousand\nline 916 of twenty thousand\nline 917 of twenty thousand\nline 918 of twenty thousand\nline 919 of twenty thousand\nline 920 of twenty thousand\nline 921 of twenty thousand\nline 922 of twenty thousand\nline 923 of twenty thousand\nline 924 of twenty thousand\nline 925 of twenty thousand\nline 926 of twenty thousand\nline 927 of twenty thousand\nline 928 of twenty thousand\nline 929 of twenty thousand\nline 930 of twenty thousand\nline 931 of twenty thousand\nline 932 of twenty thousand\nline 933 of twenty thousand\nline 934 of twenty thousand\nline 935 of twenty thousand\nline 936 of twenty thousand\nline 937 of twenty thousand\nline 938 of twenty thousand\nline 939 of twenty thousand\nline 940 of twenty thousand\nline 941 of twenty thousand\nline 942 of twenty thousand\nline 943 of twenty thousand\nline 944 of twenty thousand\nline 945 of twenty thousand\nline 946 of twenty thousand\nline 947 of twenty thousand\nline 948 of twenty thousand\nline 949 of twenty thousand\nline 950 of twenty thousand\nline 951 of twenty thousand\nline 952 of twenty thousand\nline 953 of twenty thousand\nline 954 of twenty thousand\nline 955 of twenty thousand\nline 956 of twenty thousand\nline 957 of twenty thousand\nline 958 of twenty thousand\nline 959 of twenty thousand\nline 960 of twenty thousand\nline 961 of twenty thousand\nline 962 of twenty thousand\nline 963 of twenty thousand\nline 964 of twenty thousand\nline 965 of twenty thousand\nline 966 of twenty thousand\nline 967 of twenty thousand\nline 968 of twenty thousand\nline 969 of twenty thousand\nline 970 of twenty thousand\nline 971 of twenty thousand\nline 972 of twenty thousand\nline 973 of twenty thousand\nline 974 of twenty thousand\nline 975 of twenty thousand\nline 976 of twenty thousand\nline 977 of twenty thousand\nline 978 of twenty thousand\nline 979 of twenty thousand\nline 980 of twenty thousand\nline 981 of twenty thousand\nline 982 of twenty thousand\nline 983 of twenty thousand\nline 984 of twenty thousand\nline 985 of twenty thousand\nline 986 of twenty thousand\nline 987 of twenty thousand\nline 988 of twenty thousand\nline 989 of twenty thousand\nline 990 of twenty thousand\nline 991 of twenty thousand\nline 992 of twenty thousand\nline 993 of twenty thousand\nline 994 of twenty thousand\nline 995 of twenty thousand\nline 996 of twenty thousand\nline 997 of twenty thousand\nline 998 of twenty thousand\nline 999 of twenty thousand\nline 1000 of twenty thousand\nline 1001 of twenty thousand\nline 1002 of twenty thousand\nline 1003 of twenty thousand\nline 1004 of twenty thousand\nline 1005 of twenty thousand\nline 1006 of twenty thousand\nline 1007 of twenty thousand\nline 1008 of twenty thousand\nline 1009 of twenty thousand\nline 1010 of twenty thousand\nline 1011 of twenty thousand\nline 1012 of twenty thousand\nline 1013 of twenty thousand\nline 1014 of twenty thousand\nline 1015 of twenty thousand\nline 1016 of twenty thousand\nline 1017 of twenty thousand\nline 1018 of twenty thousand\nline 1019 of twenty thousand\nline 1020 of twenty thousand\nline 1021 of twenty thousand\nline 1022 of twenty thousand\nline 1023 of twenty thousand\nline 1024 of twenty thousand\nline 1025 of twenty thousand\nline 1026 of twenty thousand\nline 1027 of twenty thousand\nline 1028 of twenty thousand\nline 1029 of twenty thousand\nline 1030 of twenty thousand\nline 1031 of twenty thousand\nline 1032 of twenty thousand\nline 1033 of twenty thousand\nline 1034 of twenty thousand\nline 1035 of twenty thousand\nline 1036 of twenty thousand\nline 1037 of twenty thousand\nline 1038 of twenty thousand\nline 1039 of twenty thousand\nline 1040 of twenty thousand\nline 1041 of twenty thousand\nline 1042 of twenty thousand\nline 1043 of twenty thousand\nline 1044 of twenty thousand\nline 1045 of twenty thousand\nline 1046 of twenty thousand\nline 1047 of twenty thousand\nline 1048 of twenty thousand\nline 1049 of twenty thousand\nline 1050 of twenty thousand\nline 1051 of twenty thousand\nline 1052 of twenty thousand\nline 1053 of twenty thousand\nline 1054 of twenty thousand\nline 1055 of twenty thousand\nline 1056 of twenty thousand\nline 1057 of twenty thousand\nline 1058 of twenty thousand\nline 1059 of twenty thousand\nline 1060 of twenty thousand\nline 1061 of twenty thousand\nline 1062 of twenty thousand\nline 1063 of twenty thousand\nline 1064 of twenty thousand\nline 1065 of twenty thousand\nline 1066 of twenty thousand\nline 1067 of twenty thousand\nline 1068 of twenty thousand\nline 1069 of twenty thousand\nline 1070 of twenty thousand\nline 1071 of twenty thousand\nline 1072 of twenty thousand\nline 1073 of twenty thousand\nline 1074 of twenty thousand\nline 1075 of twenty thousand\nline 1076 of twenty thousand\nline 1077 of twenty thousand\nline 1078 of twenty thousand\nline 1079 of twenty thousand\nline 1080 of twenty thousand\nline 1081 of twenty thousand\nline 1082 of twenty thousand\nline 1083 of twenty thousand\nline 1084 of twenty thousand\nline 1085 of twenty thousand\nline 1086 of twenty thousand\nline 1087 of twenty thousand\nline 1088 of twenty thousand\nline 1089 of twenty thousand\nline 1090 of twenty thousand\nline 1091 of twenty thousand\nline 1092 of twenty thousand\nline 1093 of twenty thousand\nline 1094 of twenty thousand\nline 1095 of twenty thousand\nline 1096 of twenty thousand\nline 1097 of twenty thousand\nline 1098 of twenty thousand\nline 1099 of twenty thousand\nline 1100 of twenty thousand\nline 1101 of twenty thousand\nline 1102 of twenty thousand\nline 1103 of twenty thousand\nline 1104 of twenty thousand\nline 1105 of twenty thousand\nline 1106 of twenty thousand\nline 1107 of twenty thousand\nline 1108 of twenty thousand\nline 1109 of twenty thousand\nline 1110 of twenty thousand\nline 1111 of twenty thousand\nline 1112 of twenty thousand\nline 1113 of twenty thousand\nline 1114 of twenty thousand\nline 1115 of twenty thousand\nline 1116 of twenty thousand\nline 1117 of twenty thousand\nline 1118 of twenty thousand\nline 1119 of twenty thousand\nline 1120 of twenty thousand\nline 1121 of twenty thousand\nline 1122 of twenty thousand\nline 1123 of twenty thousand\nline 1124 of twenty thousand\nline 1125 of twenty thousand\nline 1126 of twenty thousand\nline 1127 of twenty thousand\nline 1128 of twenty thousand\nline 1129 of twenty thousand\nline 1130 of twenty thousand\nline 1131 of twenty thousand\nline 1132 of twenty thousand\nline 1133 of twenty thousand\nline 1134 of twenty thousand\nline 1135 of twenty thousand\nline 1136 of twenty thousand\nline 1137 of twenty thousand\nline 1138 of twenty thousand\nline 1139 of twenty thousand\nline 1140 of twenty thousand\nline 1141 of twenty thousand\nline 1142 of twenty thousand\nline 1143 of twenty thousand\nline 1144 of twenty thousand\nline 1145 of twenty thousand\nline 1146 of twenty thousand\nline 1147 of twenty thousand\nline 1148 of twenty thousand\nline 1149 of twenty thousand\nline 1150 of twenty thousand\nline 1151 of twenty thousand\nline 1152 of twenty thousand\nline 1153 of twenty thousand\nline 1154 of twenty thousand\nline 1155 of twenty thousand\nline 1156 of twenty thousand\nline 1157 of twenty thousand\nline 1158 of twenty thousand\nline 1159 of twenty thousand\nline 1160 of twenty thousand\nline 1161 of twenty thousand\nline 1162 of twenty thousand\nline 1163 of twenty thousand\nline 1164 of twenty thousand\nline 1165 of twenty thousand\nline 1166 of twenty thousand\nline 1167 of twenty thousand\nline 1168 of twenty thousand\nline 1169 of twenty thousand\nline 1170 of twenty thousand\nline 1171 of twenty thousand\nline 1172 of twenty thousand\nline 1173 of twenty thousand\nline 1174 of twenty thousand\nline 1175 of twenty thousand\nline 1176 of twenty thousand\nline 1177 of twenty thousand\nline 1178 of twenty thousand\nline 1179 of twenty thousand\nline 1180 of twenty thousand\nline 1181 of twenty thousand\nline 1182 of twenty thousand\nline 1183 of twenty thousand\nline 1184 of twenty thousand\nline 1185 of twenty thousand\nline 1186 of twenty thousand\nline 1187 of twenty thousand\nline 1188 of twenty thousand\nline 1189 of twenty thousand\nline 1190 of twenty thousand\nline 1191 of twenty thousand\nline 1192 of twenty thousand\nline 1193 of twenty thousand\nline 1194 of twenty thousand\nline 1195 of twenty thousand\nline 1196 of twenty thousand\nline 1197 of twenty thousand\nline 1198 of twenty thousand\nline 1199 of twenty thousand\nline 1200 of twenty thousand\nline 1201 of twenty thousand\nline 1202 of twenty thousand\nline 1203 of twenty thousand\nline 1204 of twenty thousand\nline 1205 of twenty thousand\nline 1206 of twenty thousand\nline 1207 of twenty thousand\nline 1208 of twenty thousand\nline 1209 of twenty thousand\nline 1210 of twenty thousand\nline 1211 of twenty thousand\nline 1212 of twenty thousand\nline 1213 of twenty thousand\nline 1214 of twenty thousand\nline 1215 of twenty thousand\nline 1216 of twenty thousand\nline 1217 of twenty thousand\nline 1218 of twenty thousand\nline 1219 of twenty thousand\nline 1220 of twenty thousand\nline 1221 of twenty thousand\nline 1222 of twenty thousand\nline 1223 of twenty thousand\nline 1224 of twenty thousand\nline 1225 of twenty thousand\nline 1226 of twenty thousand\nline 1227 of twenty thousand\nline 1228 of twenty thousand\nline 1229 of twenty thousand\nline 1230 of twenty thousand\nline 1231 of twenty thousand\nline 1232 of twenty thousand\nline 1233 of twenty thousand\nline 1234 of twenty thousand\nline 1235 of twenty thousand\nline 1236 of twenty thousand\nline 1237 of twenty thousand\nline 1238 of twenty thousand\nline 1239 of twenty thousand\nline 1240 of twenty thousand\nline 1241 of twenty thousand\nline 1242 of twenty thousand\nline 1243 of twenty thousand\nline 1244 of twenty thousand\nline 1245 of twenty thousand\nline 1246 of twenty thousand\nline 1247 of twenty thousand\nline 1248 of twenty thousand\nline 1249 of twenty thousand\nline 1250 of twenty thousand\nline 1251 of twenty thousand\nline 1252 of twenty thousand\nline 1253 of twenty thousand\nline 1254 of twenty thousand\nline 1255 of twenty thousand\nline 1256 of twenty thousand\nline 1257 of twenty thousand\nline 1258 of twenty thousand\nline 1259 of twenty thousand\nline 1260 of twenty thousand\nline 1261 of twenty thousand\nline 1262 of twenty thousand\nline 1263 of twenty thousand\nline 1264 of twenty thousand\nline 1265 of twenty thousand\nline 1266 of twenty thousand\nline 1267 of twenty thousand\nline 1268 of twenty thousand\nline 1269 of twenty thousand\nline 1270 of twenty thousand\nline 1271 of twenty thousand\nline 1272 of twenty thousand\nline 1273 of twenty thousand\nline 1274 of twenty thousand\nline 1275 of twenty thousand\nline 1276 of twenty thousand\nline 1277 of twenty thousand\nline 1278 of twenty thousand\nline 1279 of twenty thousand\nline 1280 of twenty thousand\nline 1281 of twenty thousand\nline 1282 of twenty thousand\nline 1283 of twenty thousand\nline 1284 of twenty thousand\nline 1285 of twenty thousand\nline 1286 of twenty thousand\nline 1287 of twenty thousand\nline 1288 of twenty thousand\nline 1289 of twenty thousand\nline 1290 of twenty thousand\nline 1291 of twenty thousand\nline 1292 of twenty thousand\nline 1293 of twenty thousand\nline 1294 of twenty thousand\nline 1295 of twenty thousand\nline 1296 of twenty thousand\nline 1297 of twenty thousand\nline 1298 of twenty thousand\nline 1299 of twenty thousand\nline 1300 of twenty thousand\nline 1301 of twenty thousand\nline 1302 of twenty thousand\nline 1303 of twenty thousand\nline 1304 of twenty thousand\nline 1305 of twenty thousand\nline 1306 of twenty thousand\nline 1307 of twenty thousand\nline 1308 of twenty thousand\nline 1309 of twenty thousand\nline 1310 of twenty thousand\nline 1311 of twenty thousand\nline 1312 of twenty thousand\nline 1313 of twenty thousand\nline 1314 of twenty thousand\nline 1315 of twenty thousand\nline 1316 of twenty thousand\nline 1317 of twenty thousand\nline 1318 of twenty thousand\nline 1319 of twenty thousand\nline 1320 of twenty thousand\nline 1321 of twenty thousand\nline 1322 of twenty thousand\nline 1323 of twenty thousand\nline 1324 of twenty thousand\nline 1325 of twenty thousand\nline 1326 of twenty thousand\nline 1327 of twenty thousand\nline 1328 of twenty thousand\nline 1329 of twenty thousand\nline 1330 of twenty thousand\nline 1331 of twenty thousand\nline 1332 of twenty thousand\nline 1333 of twenty thousand\nline 1334 of twenty thousand\nline 1335 of twenty thousand\nline 1336 of twenty thousand\nline 1337 of twenty thousand\nline 1338 of twenty thousand\nline 1339 of twenty thousand\nline 1340 of twenty thousand\nline 1341 of twenty thousand\nline 1342 of twenty thousand\nline 1343 of twenty thousand\nline 1344 of twenty thousand\nline 1345 of twenty thousand\nline 1346 of twenty thousand\nline 1347 of twenty thousand\nline 1348 of twenty thousand\nline 1349 of twenty thousand\nline 1350 of twenty thousand\nline 1351 of twenty thousand\nline 1352 of twenty thousand\nline 1353 of twenty thousand\nline 1354 of twenty thousand\nline 1355 of twenty thousand\nline 1356 of twenty thousand\nline 1357 of twenty thousand\nline 1358 of twenty thousand\nline 1359 of twenty thousand\nline 1360 of twenty thousand\nline 1361 of twenty thousand\nline 1362 of twenty thousand\nline 1363 of twenty thousand\nline 1364 of twenty thousand\nline 1365 of twenty thousand\nline 1366 of twenty thousand\nline 1367 of twenty thousand\nline 1368 of twenty thousand\nline 1369 of twenty thousand\nline 1370 of twenty thousand\nline 1371 of twenty thousand\nline 1372 of twenty thousand\nline 1373 of twenty thousand\nline 1374 of twenty thousand\nline 1375 of twenty thousand\nline 1376 of twenty thousand\nline 1377 of twenty thousand\nline 1378 of twenty thousand\nline 1379 of twenty thousand\nline 1380 of twenty thousand\nline 1381 of twenty thousand\nline 1382 of twenty thousand\nline 1383 of twenty thousand\nline 1384 of twenty thousand\nline 1385 of twenty thousand\nline 1386 of twenty thousand\nline 1387 of twenty thousand\nline 1388 of twenty thousand\nline 1389 of twenty thousand\nline 1390 of twenty thousand\nline 1391 of twenty thousand\nline 1392 of twenty thousand\nline 1393 of twenty thousand\nline 1394 of twenty thousand\nline 1395 of twenty thousand\nline 1396 of twenty thousand\nline 1397 of twenty thousand\nline 1398 of twenty thousand\nline 1399 of twenty thousand\nline 1400 of twenty thousand\nline 1401 of twenty thousand\nline 1402 of twenty thousand\nline 1403 of twenty thousand\nline 1404 of twenty thousand\nline 1405 of twenty thousand\nline 1406 of twenty thousand\nline 1407 of twenty thousand\nline 1408 of twenty thousand\nline 1409 of twenty thousand\nline 1410 of twenty thousand\nline 1411 of twenty thousand\nline 1412 of twenty thousand\nline 1413 of twenty thousand\nline 1414 of twenty thousand\nline 1415 of twenty thousand\nline 1416 of twenty thousand\nline 1417 of twenty thousand\nline 1418 of twenty thousand\nline 1419 of twenty thousand\nline 1420 of twenty thousand\nline 1421 of twenty thousand\nline 1422 of twenty thousand\nline 1423 of twenty thousand\nline 1424 of twenty thousand\nline 1425 of twenty thousand\nline 1426 of twenty thousand\nline 1427 of twenty thousand\nline 1428 of twenty thousand\nline 1429 of twenty thousand\nline 1430 of twenty thousand\nline 1431 of twenty thousand\nline 1432 of twenty thousand\nline 1433 of twenty thousand\nline 1434 of twenty thousand\nline 1435 of twenty thousand\nline 1436 of twenty thousand\nline 1437 of twenty thousand\nline 1438 of twenty thousand\nline 1439 of twenty thousand\nline 1440 of twenty thousand\nline 1441 of twenty thousand\nline 1442 of twenty thousand\nline 1443 of twenty thousand\nline 1444 of twenty thousand\nline 1445 of twenty thousand\nline 1446 of twenty thousand\nline 1447 of twenty thousand\nline 1448 of twenty thousand\nline 1449 of twenty thousand\nline 1450 of twenty thousand\nline 1451 of twenty thousand\nline 1452 of twenty thousand\nline 1453 of twenty thousand\nline 1454 of twenty thousand\nline 1455 of twenty thousand\nline 1456 of twenty thousand\nline 1457 of twenty thousand\nline 1458 of twenty thousand\nline 1459 of twenty thousand\nline 1460 of twenty thousand\nline 1461 of twenty thousand\nline 1462 of twenty thousand\nline 1463 of twenty thousand\nline 1464 of twenty thousand\nline 1465 of twenty thousand\nline 1466 of twenty thousand\nline 1467 of twenty thousand\nline 1468 of twenty thousand\nline 1469 of twenty thousand\nline 1470 of twenty thousand\nline 1471 of twenty thousand\nline 1472 of twenty thousand\nline 1473 of twenty thousand\nline 1474 of twenty thousand\nline 1475 of twenty thousand\nline 1476 of twenty thousand\nline 1477 of twenty thousand\nline 1478 of twenty thousand\nline 1479 of twenty thousand\nline 1480 of twenty thousand\nline 1481 of twenty thousand\nline 1482 of twenty thousand\nline 1483 of twenty thousand\nline 1484 of twenty thousand\nline 1485 of twenty thousand\nline 1486 of twenty thousand\nline 1487 of twenty thousand\nline 1488 of twenty thousand\nline 1489 of twenty thousand\nline 1490 of twenty thousand\nline 1491 of twenty thousand\nline 1492 of twenty thousand\nline 1493 of twenty thousand\nline 1494 of twenty thousand\nline 1495 of twenty thousand\nline 1496 of twenty thousand\nline 1497 of twenty thousand\nline 1498 of twenty thousand\nline 1499 of twenty thousand\nline 1500 of twenty thousand\nline 1501 of twenty thousand\nline 1502 of twenty thousand\nline 1503 of twenty thousand\nline 1504 of twenty thousand\nline 1505 of twenty thousand\nline 1506 of twenty thousand\nline 1507 of twenty thousand\nline 1508 of twenty thousand\nline 1509 of twenty thousand\nline 1510 of twenty thousand\nline 1511 of twenty thousand\nline 1512 of twenty thousand\nline 1513 of twenty thousand\nline 1514 of twenty thousand\nline 1515 of twenty thousand\nline 1516 of twenty thousand\nline 1517 of twenty thousand\nline 1518 of twenty thousand\nline 1519 of twenty thousand\nline 1520 of twenty thousand\nline 1521 of twenty thousand\nline 1522 of twenty thousand\nline 1523 of twenty thousand\nline 1524 of twenty thousand\nline 1525 of twenty thousand\nline 1526 of twenty thousand\nline 1527 of twenty thousand\nline 1528 of twenty thousand\nline 1529 of twenty thousand\nline 1530 of twenty thousand\nline 1531 of twenty thousand\nline 1532 of twenty thousand\nline 1533 of twenty thousand\nline 1534 of twenty thousand\nline 1535 of twenty thousand\nline 1536 of twenty thousand\nline 1537 of twenty thousand\nline 1538 of twenty thousand\nline 1539 of twenty thousand\nline 1540 of twenty thousand\nline 1541 of twenty thousand\nline 1542 of twenty thousand\nline 1543 of twenty thousand\nline 1544 of twenty thousand\nline 1545 of twenty thousand\nline 1546 of twenty thousand\nline 1547 of twenty thousand\nline 1548 of twenty thousand\nline 1549 of twenty thousand\nline 1550 of twenty thousand\nline 1551 of twenty thousand\nline 1552 of twenty thousand\nline 1553 of twenty thousand\nline 1554 of twenty thousand\nline 1555 of twenty thousand\nline 1556 of twenty thousand\nline 1557 of twenty thousand\nline 1558 of twenty thousand\nline 1559 of twenty thousand\nline 1560 of twenty thousand\nline 1561 of twenty thousand\nline 1562 of twenty thousand\nline 1563 of twenty thousand\nline 1564 of twenty thousand\nline 1565 of twenty thousand\nline 1566 of twenty thousand\nline 1567 of twenty thousand\nline 1568 of twenty thousand\nline 1569 of twenty thousand\nline 1570 of twenty thousand\nline 1571 of twenty thousand\nline 1572 of twenty thousand\nline 1573 of twenty thousand\nline 1574 of twenty thousand\nline 1575 of twenty thousand\nline 1576 of twenty thousand\nline 1577 of twenty thousand\nline 1578 of twenty thousand\nline 1579 of twenty thousand\nline 1580 of twenty thousand\nline 1581 of twenty thousand\nline 1582 of twenty thousand\nline 1583 of twenty thousand\nline 1584 of twenty thousand\nline 1585 of twenty thousand\nline 1586 of twenty thousand\nline 1587 of twenty thousand\nline 1588 of twenty thousand\nline 1589 of twenty thousand\nline 1590 of twenty thousand\nline 1591 of twenty thousand\nline 1592 of twenty thousand\nline 1593 of twenty thousand\nline 1594 of twenty thousand\nline 1595 of twenty thousand\nline 1596 of twenty thousand\nline 1597 of twenty thousand\nline 1598 of twenty thousand\nline 1599 of twenty thousand\nline 1600 of twenty thousand\nline 1601 of twenty thousand\nline 1602 of twenty thousand\nline 1603 of twenty thousand\nline 1604 of twenty thousand\nline 1605 of twenty thousand\nline 1606 of twenty thousand\nline 1607 of twenty thousand\nline 1608 of twenty thousand\nline 1609 of twenty thousand\nline 1610 of twenty thousand\nline 1611 of twenty thousand\nline 1612 of twenty thousand\nline 1613 of twenty thousand\nline 1614 of twenty thousand\nline 1615 of twenty thousand\nline 1616 of twenty thousand\nline 1617 of twenty thousand\nline 1618 of twenty thousand\nline 1619 of twenty thousand\nline 1620 of twenty thousand\nline 1621 of twenty thousand\nline 1622 of twenty thousand\nline 1623 of twenty thousand\nline 1624 of twenty thousand\nline 1625 of twenty thousand\nline 1626 of twenty thousand\nline 1627 of twenty thousand\nline 1628 of twenty thousand\nline 1629 of twenty thousand\nline 1630 of twenty thousand\nline 1631 of twenty thousand\nline 1632 of twenty thousand\nline 1633 of twenty thousand\nline 1634 of twenty thousand\nline 1635 of twenty thousand\nline 1636 of twenty thousand\nline 1637 of twenty thousand\nline 1638 of twenty thousand\nline 1639 of twenty thousand\nline 1640 of twenty thousand\nline 1641 of twenty thousand\nline 1642 of twenty thousand\nline 1643 of twenty thousand\nline 1644 of twenty thousand\nline 1645 of twenty thousand\nline 1646 of twenty thousand\nline 1647 of twenty thousand\nline 1648 of twenty thousand\nline 1649 of twenty thousand\nline 1650 of twenty thousand\nline 1651 of twenty thousand\nline 1652 of twenty thousand\nline 1653 of twenty thousand\nline 1654 of twenty thousand\nline 1655 of twenty thousand\nline 1656 of twenty thousand\nline 1657 of twenty thousand\nline 1658 of twenty thousand\nline 1659 of twenty thousand\nline 1660 of twenty thousand\nline 1661 of twenty thousand\nline 1662 of twenty thousand\nline 1663 of twenty thousand\nline 1664 of twenty thousand\nline 1665 of twenty thousand\nline 1666 of twenty thousand\nline 1667 of twenty thousand\nline 1668 of twenty thousand\nline 1669 of twenty thousand\nline 1670 of twenty thousand\nline 1671 of twenty thousand\nline 1672 of twenty thousand\nline 1673 of twenty thousand\nline 1674 of twenty thousand\nline 1675 of twenty thousand\nline 1676 of twenty thousand\nline 1677 of twenty thousand\nline 1678 of twenty thousand\nline 1679 of twenty thousand\nline 1680 of twenty thousand\nline 1681 of twenty thousand\nline 1682 of twenty thousand\nline 1683 of twenty thousand\nline 1684 of twenty thousand\nline 1685 of twenty thousand\nline 1686 of twenty thousand\nline 1687 of twenty thousand\nline 1688 of twenty thousand\nline 1689 of twenty thousand\nline 1690 of twenty thousand\nline 1691 of twenty thousand\nline 1692 of twenty thousand\nline 1693 of twenty thousand\nline 1694 of twenty thousand\nline 1695 of twenty thousand\nline 1696 of twenty thousand\nline 1697 of twenty thousand\nline 1698 of twenty thousand\nline 1699 of twenty thousand\nline 1700 of twenty thousand\nline 1701 of twenty thousand\nline 1702 of twenty thousand\nline 1703 of twenty thousand\nline 1704 of twenty thousand\nline 1705 of twenty thousand\nline 1706 of twenty thousand\nline 1707 of twenty thousand\nline 1708 of twenty thousand\nline 1709 of twenty thousand\nline 1710 of twenty thousand\nline 1711 of twenty thousand\nline 1712 of twenty thousand\nline 1713 of twenty thousand\nline 1714 of twenty thousand\nline 1715 of twenty thousand\nline 1716 of twenty thousand\nline 1717 of twenty thousand\nline 1718 of twenty thousand\nline 1719 of twenty thousand\nline 1720 of twenty thousand\nline 1721 of twenty thousand\nline 1722 of twenty thousand\nline 1723 of twenty thousand\nline 1724 of twenty thousand\nline 1725 of twenty thousand\nline 1726 of twenty thousand\nline 1727 of twenty thousand\nline 1728 of twenty thousand\nline 1729 of twenty thousand\nline 1730 of twenty thousand\nline 1731 of twenty thousand\nline 1732 of twenty thousand\nline 1733 of twenty thousand\nline 1734 of twenty thousand\nline 1735 of twenty thousand\nline 1736 of twenty thousand\nline 1737 of twenty thousand\nline 1738 of twenty thousand\nline 1739 of twenty thousand\nline 1740 of twenty thousand\nline 1741 of twenty thousand\nline 1742 of twenty thousand\nline 1743 of twenty thousand\nline 1744 of twenty thousand\nline 1745 of twenty thousand\nline 1746 of twenty thousand\nline 1747 of twenty thousand\nline 1748 of twenty thousand\nline 1749 of twenty thousand\nline 1750 of twenty thousand\nline 1751 of twenty thousand\nline 1752 of twenty thousand\nline 1753 of twenty thousand\nline 1754 of twenty thousand\nline 1755 of twenty thousand\nline 1756 of twenty thousand\nline 1757 of twenty thousand\nline 1758 of twenty thousand\nline 1759 of twenty thousand\nline 1760 of twenty thousand\nline 1761 of twenty thousand\nline 1762 of twenty thousand\nline 1763 of twenty thousand\nline 1764 of twenty thousand\nline 1765 of twenty thousand\nline 1766 of twenty thousand\nline 1767 of twenty thousand\nline 1768 of twenty thousand\nline 1769 of twenty thousand\nline 1770 of twenty thousand\nline 1771 of twenty thousand\nline 1772 of twenty thousand\nline 1773 of twenty thousand\nline 1774 of twenty thousand\nline 1775 of twenty thousand\nline 1776 of twenty thousand\nline 1777 of twenty thousand\nline 1778 of twenty thousand\nline 1779 of twenty thousand\nline 1780 of twenty thousand\nline 1781 of twenty thousand\nline 1782 of twenty thousand\nline 1783 of twenty thousand\nline 1784 of twenty thousand\nline 1785 of twenty thousand\nline 1786 of twenty thousand\nline 1787 of twenty thousand\nline 1788 of twenty thousand\nline 1789 of twenty thousand\nline 1790 of twenty thousand\nline 1791 of twenty thousand\nline 1792 of twenty thousand\nline 1793 of twenty thousand\nline 1794 of twenty thousand\nline 1795 of twenty thousand\nline 1796 of twenty thousand\nline 1797 of twenty thousand\nline 1798 of twenty thousand\nline 1799 of twenty thousand\nline 1800 of twenty thousand\nline 1801 of twenty thousand\nline 1802 of twenty thousand\nline 1803 of twenty thousand\nline 1804 of twenty thousand\nline 1805 of twenty thousand\nline 1806 of twenty thousand\nline 1807 of twenty thousand\nline 1808 of twenty thousand\nline 1809 of twenty thousand\nline 1810 of twenty thousand\nline 1811 of twenty thousand\nline 1812 of twenty thousand\nline 1813 of twenty thousand\nline 1814 of twenty thousand\nline 1815 of twenty thousand\nline 1816 of twenty thousand\nline 1817 of twenty thousand\nline 1818 of twenty thousand\nline 1819 of twenty thousand\nline 1820 of twenty thousand\nline 1821 of twenty thousand\nline 1822 of twenty thousand\nline 1823 of twenty thousand\nline 1824 of twenty thousand\nline 1825 of twenty thousand\nline 1826 of twenty thousand\nline 1827 of twenty thousand\nline 1828 of twenty thousand\nline 1829 of twenty thousand\nline 1830 of twenty thousand\nline 1831 of twenty thousand\nline 1832 of twenty thousand\nline 1833 of twenty thousand\nline 1834 of twenty thousand\nline 1835 of twenty thousand\nline 1836 of twenty thousand\nline 1837 of twenty thousand\nline 1838 of twenty thousand\nline 1839 of twenty thousand\nline 1840 of twenty thousand\nline 1841 of twenty thousand\nline 1842 of twenty thousand\nline 1843 of twenty thousand\nline 1844 of twenty thousand\nline 1845 of twenty thousand\nline 1846 of twenty thousand\nline 1847 of twenty thousand\nline 1848 of twenty thousand\nline 1849 of twenty thousand\nline 1850 of twenty thousand\nline 1851 of twenty thousand\nline 1852 of twenty thousand\nline 1853 of twenty thousand\nline 1854 of twenty thousand\nline 1855 of twenty thousand\nline 1856 of twenty thousand\nline 1857 of twenty thousand\nline 1858 of twenty thousand\nline 1859 of twenty thousand\nline 1860 of twenty thousand\nline 1861 of twenty thousand\nline 1862 of twenty thousand\nline 1863 of twenty thousand\nline 1864 of twenty thousand\nline 1865 of twenty thousand\nline 1866 of twenty thousand\nline 1867 of twenty thousand\nline 1868 of twenty thousand\nline 1869 of twenty thousand\nline 1870 of twenty thousand\nline 1871 of twenty thousand\nline 1872 of twenty thousand\nline 1873 of twenty thousand\nline 1874 of twenty thousand\nline 1875 of twenty thousand\nline 1876 of twenty thousand\nline 1877 of twenty thousand\nline 1878 of twenty thousand\nline 1879 of twenty thousand\nline 1880 of twenty thousand\nline 1881 of twenty thousand\nline 1882 of twenty thousand\nline 1883 of twenty thousand\nline 1884 of twenty thousand\nline 1885 of twenty thousand\nline 1886 of twenty thousand\nline 1887 of twenty thousand\nline 1888 of twenty thousand\nline 1889 of twenty thousand\nline 1890 of twenty thousand\nline 1891 of twenty thousand\nline 1892 of twenty thousand\nline 1893 of twenty thousand\nline 1894 of twenty thousand\nline 1895 of twenty thousand\nline 1896 of twenty thousand\nline 1897 of twenty thousand\nline 1898 of twenty thousand\nline 1899 of twenty thousand\nline 1900 of twenty thousand\nline 1901 of twenty thousand\nline 1902 of twenty thousand\nline 1903 of twenty thousand\nline 1904 of twenty thousand\nline 1905 of twenty thousand\nline 1906 of twenty thousand\nline 1907 of twenty thousand\nline 1908 of twenty thousand\nline 1909 of twenty thousand\nline 1910 of twenty thousand\nline 1911 of twenty thousand\nline 1912 of twenty thousand\nline 1913 of twenty thousand\nline 1914 of twenty thousand\nline 1915 of twenty thousand\nline 1916 of twenty thousand\nline 1917 of twenty thousand\nline 1918 of twenty thousand\nline 1919 of twenty thousand\nline 1920 of twenty thousand\nline 1921 of twenty thousand\nline 1922 of twenty thousand\nline 1923 of twenty thousand\nline 1924 of twenty thousand\nline 1925 of twenty thousand\nline 1926 of twenty thousand\nline 1927 of twenty thousand\nline 1928 of twenty thousand\nline 1929 of twenty thousand\nline 1930 of twenty thousand\nline 1931 of twenty thousand\nline 1932 of twenty thousand\nline 1933 of twenty thousand\nline 1934 of twenty thousand\nline 1935 of twenty thousand\nline 1936 of twenty thousand\nline 1937 of twenty thousand\nline 1938 of twenty thousand\nline 1939 of twenty thousand\nline 1940 of twenty thousand\nline 1941 of twenty thousand\nline 1942 of twenty thousand\nline 1943 of twenty thousand\nline 1944 of twenty thousand\nline 1945 of twenty thousand\nline 1946 of twenty thousand\nline 1947 of twenty thousand\nline 1948 of twenty thousand\nline 1949 of twenty thousand\nline 1950 of twenty thousand\nline 1951 of twenty thousand\nline 1952 of twenty thousand\nline 1953 of twenty thousand\nline 1954 of twenty thousand\nline 1955 of twenty thousand\nline 1956 of twenty thousand\nline 1957 of twenty thousand\nline 1958 of twenty thousand\nline 1959 of twenty thousand\nline 1960 of twenty thousand\nline 1961 of twenty thousand\nline 1962 of twenty thousand\nline 1963 of twenty thousand\nline 1964 of twenty thousand\nline 1965 of twenty thousand\nline 1966 of twenty thousand\nline 1967 of twenty thousand\nline 1968 of twenty thousand\nline 1969 of twenty thousand\nline 1970 of twenty thousand\nline 1971 of twenty thousand\nline 1972 of twenty thousand\nline 1973 of twenty thousand\nline 1974 of twenty thousand\nline 1975 of twenty thousand\nline 1976 of twenty thousand\nline 1977 of twenty thousand\nline 1978 of twenty thousand\nline 1979 of twenty thousand\nline 1980 of twenty thousand\nline 1981 of twenty thousand\nline 1982 of twenty thousand\nline 1983 of twenty thousand\nline 1984 of twenty thousand\nline 1985 of twenty thousand\nline 1986 of twenty thousand\nline 1987 of twenty thousand\nline 1988 of twenty thousand\nline 1989 of twenty thousand\nline 1990 of twenty thousand\nline 1991 of twenty thousand\nline 1992 of twenty thousand\nline 1993 of twenty thousand\nline 1994 of twenty thousand\nline 1995 of twenty thousand\nline 1996 of twenty thousand\nline 1997 of twenty thousand\nline 1998 of twenty thousand\nline 1999 of twenty thousand\nline 2000 of twenty thousand\nline 2001 of twenty thousand\nline 2002 of twenty thousand\nline 2003 of twenty thousand\nline 2004 of twenty thousand\nline 2005 of twenty thousand\nline 2006 of twenty thousand\nline 2007 of twenty thousand\nline 2008 of twenty thousand\nline 2009 of twenty thousand\nline 2010 of twenty thousand\nline 2011 of twenty thousand\nline 2012 of twenty thousand\nline 2013 of twenty thousand\nline 2014 of twenty thousand\nline 2015 of twenty thousand\nline 2016 of twenty thousand\nline 2017 of twenty thousand\nline 2018 of twenty thousand\nline 2019 of twenty thousand\nline 2020 of twenty thousand\nline 2021 of twenty thousand\nline 2022 of twenty thousand\nline 2023 of twenty thousand\nline 2024 of twenty thousand\nline 2025 of twenty thousand\nline 2026 of twenty thousand\nline 2027 of twenty thousand\nline 2028 of twenty thousand\nline 2029 of twenty thousand\nline 2030 of twenty thousand\nline 2031 of twenty thousand\nline 2032 of twenty thousand\nline 2033 of twenty thousand\nline 2034 of twenty thousand\nline 2035 of twenty thousand\nline 2036 of twenty thousand\nline 2037 of twenty thousand\nline 2038 of twenty thousand\nline 2039 of twenty thousand\nline 2040 of twenty thousand\nline 2041 of twenty thousand\nline 2042 of twenty thousand\nline 2043 of twenty thousand\nline 2044 of twenty thousand\nline 2045 of twenty thousand\nline 2046 of twenty thousand\nline 2047 of twenty thousand\nline 2048 of twenty thousand\nline 2049 of twenty thousand\nline 2050 of twenty thousand\nline 2051 of twenty thousand\nline 2052 of twenty thousand\nline 2053 of twenty thousand\nline 2054 of twenty thousand\nline 2055 of twenty thousand\nline 2056 of twenty thousand\nline 2057 of twenty thousand\nline 2058 of twenty thousand\nline 2059 of twenty thousand\nline 2060 of twenty thousand\nline 2061 of twenty thousand\nline 2062 of twenty thousand\nline 2063 of twenty thousand\nline 2064 of twenty thousand\nline 2065 of twenty thousand\nline 2066 of twenty thousand\nline 2067 of twenty thousand\nline 2068 of twenty thousand\nline 2069 of twenty thousand\nline 2070 of twenty thousand\nline 2071 of twenty thousand\nline 2072 of twenty thousand\nline 2073 of twenty thousand\nline 2074 of twenty thousand\nline 2075 of twenty thousand\nline 2076 of twenty thousand\nline 2077 of twenty thousand\nline 2078 of twenty thousand\nline 2079 of twenty thousand\nline 2080 of twenty thousand\nline 2081 of twenty thousand\nline 2082 of twenty thousand\nline 2083 of twenty thousand\nline 2084 of twenty thousand\nline 2085 of twenty thousand\nline 2086 of twenty thousand\nline 2087 of twenty thousand\nline 2088 of twenty thousand\nline 2089 of twenty thousand\nline 2090 of twenty thousand\nline 2091 of twenty thousand\nline 2092 of twenty thousand\nline 2093 of twenty thousand\nline 2094 of twenty thousand\nline 2095 of twenty thousand\nline 2096 of twenty thousand\nline 2097 of twenty thousand\nline 2098 of twenty thousand\nline 2099 of twenty thousand\nline 2100 of twenty thousand\nline 2101 of twenty thousand\nline 2102 of twenty thousand\nline 2103 of twenty thousand\nline 2104 of twenty thousand\nline 2105 of twenty thousand\nline 2106 of twenty thousand\nline 2107 of twenty thousand\nline 2108 of twenty thousand\nline 2109 of twenty thousand\nline 2110 of twenty thousand\nline 2111 of twenty thousand\nline 2112 of twenty thousand\nline 2113 of twenty thousand\nline 2114 of twenty thousand\nline 2115 of twenty thousand\nline 2116 of twenty thousand\nline 2117 of twenty thousand\nline 2118 of twenty thousand\nline 2119 of twenty thousand\nline 2120 of twenty thousand\nline 2121 of twenty thousand\nline 2122 of twenty thousand\nline 2123 of twenty thousand\nline 2124 of twenty thousand\nline 2125 of twenty thousand\nline 2126 of twenty thousand\nline 2127 of twenty thousand\nline 2128 of twenty thousand\nline 2129 of twenty thousand\nline 2130 of twenty thousand\nline 2131 of twenty thousand\nline 2132 of twenty thousand\nline 2133 of twenty thousand\nline 2134 of twenty thousand\nline 2135 of twenty thousand\nline 2136 of twenty thousand\nline 2137 of twenty thousand\nline 2138 of twenty thousand\nline 2139 of twenty thousand\nline 2140 of twenty thousand\nline 2141 of twenty thousand\nline 2142 of twenty thousand\nline 2143 of twenty thousand\nline 2144 of twenty thousand\nline 2145 of twenty thousand\nline 2146 of twenty thousand\nline 2147 of twenty thousand\nline 2148 of twenty thousand\nline 2149 of twenty thousand\nline 2150 of twenty thousand\nline 2151 of twenty thousand\nline 2152 of twenty thousand\nline 2153 of twenty thousand\nline 2154 of twenty thousand\nline 2155 of twenty thousand\nline 2156 of twenty thousand\nline 2157 of twenty thousand\nline 2158 of twenty thousand\nline 2159 of twenty thousand\nline 2160 of twenty thousand\nline 2161 of twenty thousand\nline 2162 of twenty thousand\nline 2163 of twenty thousand\nline 2164 of twenty thousand\nline 2165 of twenty thousand\nline 2166 of twenty thousand\nline 2167 of twenty thousand\nline 2168 of twenty thousand\nline 2169 of twenty thousand\nline 2170 of twenty thousand\nline 2171 of twenty thousand\nline 2172 of twenty thousand\nline 2173 of twenty thousand\nline 2174 of twenty thousand\nline 2175 of twenty thousand\nline 2176 of twenty thousand\nline 2177 of twenty thousand\nline 2178 of twenty thousand\nline 2179 of twenty thousand\nline 2180 of twenty thousand\nline 2181 of twenty thousand\nline 2182 of twenty thousand\nline 2183 of twenty thousand\nline 2184 of twenty thousand\nline 2185 of twenty thousand\nline 2186 of twenty thousand\nline 2187 of twenty thousand\nline 2188 of twenty thousand\nline 2189 of twenty thousand\nline 2190 of twenty thousand\nline 2191 of twenty thousand\nline 2192 of twenty thousand\nline 2193 of twenty thousand\nline 2194 of twenty thousand\nline 2195 of twenty thousand\nline 2196 of twenty thousand\nline 2197 of twenty thousand\nline 2198 of twenty thousand\nline 2199 of twenty thousand\nline 2200 of twenty thousand\nline 2201 of twenty thousand\nline 2202 of twenty thousand\nline 2203 of twenty thousand\nline 2204 of twenty thousand\nline 2205 of twenty thousand\nline 2206 of twenty thousand\nline 2207 of twenty thousand\nline 2208 of twenty thousand\nline 2209 of twenty thousand\nline 2210 of twenty thousand\nline 2211 of twenty thousand\nline 2212 of twenty thousand\nline 2213 of twenty thousand\nline 2214 of twenty thousand\nline 2215 of twenty thousand\nline 2216 of twenty thousand\nline 2217 of twenty thousand\nline 2218 of twenty thousand\nline 2219 of twenty thousand\nline 2220 of twenty thousand\nline 2221 of twenty thousand\nline 2222 of twenty thousand\nline 2223 of twenty thousand\nline 2224 of twenty thousand\nline 2225 of twenty thousand\nline 2226 of twenty thousand\nline 2227 of twenty thousand\nline 2228 of twenty thousand\nline 2229 of twenty thousand\nline 2230 of twenty thousand\nline 2231 of twenty thousand\nline 2232 of twenty thousand\nline 2233 of twenty thousand\nline 2234 of twenty thousand\nline 2235 of twenty thousand\nline 2236 of twenty thousand\nline 2237 of twenty thousand\nline 2238 of twenty thousand\nline 2239 of twenty thousand\nline 2240 of twenty thousand\nline 2241 of twenty thousand\nline 2242 of twenty thousand\nline 2243 of twenty thousand\nline 2244 of twenty thousand\nline 2245 of twenty thousand\nline 2246 of twenty thousand\nline 2247 of twenty thousand\nline 2248 of twenty thousand\nline 2249 of twenty thousand\nline 2250 of twenty thousand\nline 2251 of twenty thousand\nline 2252 of twenty thousand\nline 2253 of twenty thousand\nline 2254 of twenty thousand\nline 2255 of twenty thousand\nline 2256 of twenty thousand\nline 2257 of twenty thousand\nline 2258 of twenty thousand\nline 2259 of twenty thousand\nline 2260 of twenty thousand\nline 2261 of twenty thousand\nline 2262 of twenty thousand\nline 2263 of twenty thousand\nline 2264 of twenty thousand\nline 2265 of twenty thousand\nline 2266 of twenty thousand\nline 2267 of twenty thousand\nline 2268 of twenty thousand\nline 2269 of twenty thousand\nline 2270 of twenty thousand\nline 2271 of twenty thousand\nline 2272 of twenty thousand\nline 2273 of twenty thousand\nline 2274 of twenty thousand\nline 2275 of twenty thousand\nline 2276 of twenty thousand\nline 2277 of twenty thousand\nline 2278 of twenty thousand\nline 2279 of twenty thousand\nline 2280 of twenty thousand\nline 2281 of twenty thousand\nline 2282 of twenty thousand\nline 2283 of twenty thousand\nline 2284 of twenty thousand\nline 2285 of twenty thousand\nline 2286 of twenty thousand\nline 2287 of twenty thousand\nline 2288 of twenty thousand\nline 2289 of twenty thousand\nline 2290 of twenty thousand\nline 2291 of twenty thousand\nline 2292 of twenty thousand\nline 2293 of twenty thousand\nline 2294 of twenty thousand\nline 2295 of twenty thousand\nline 2296 of twenty thousand\nline 2297 of twenty thousand\nline 2298 of twenty thousand\nl",
+   "stderr": "",
+   "stdout_truncated": true,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "# Prints far more than the 65,536-byte output cap.\n(1..20000).each { |i| puts \"line #{i} of twenty thousand\" }\n",
+   "duration_ms": {
+    "compile": 239,
+    "run": 19,
+    "total": 258
+   },
+   "check_exit": 0
+  },
+  "err/forever": {
+   "source": "# Never stops. The runner's wall clock does.\nn = 0\nloop do\n  n = (n + 1) % 300_000_000\n  puts \"still going\" if n == 0\nend\n",
+   "stdin": "",
+   "phase": "run",
+   "exit_code": null,
+   "signal": "SIGKILL",
+   "timed_out": true,
+   "stdout": "still going\nstill going\nstill going\nstill going\nstill going\nstill going\nstill going\n",
+   "stderr": "",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "# Never stops. The runner's wall clock does.\nn = 0\nloop do\n  n = (n + 1) % 300_000_000\n  puts \"still going\" if n == 0\nend\n",
+   "duration_ms": {
+    "compile": 210,
+    "run": 9792,
+    "total": 10002
+   },
+   "check_exit": 0
+  },
+  "err/mismatch": {
+   "source": "def area(width : Int32, height : Int32) : Int32\n  width * height\nend\n\nputs area(3, \"4\")\n",
+   "stdin": "",
+   "phase": "compile",
+   "exit_code": 1,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "",
+   "stderr": "Showing last frame. Use --error-trace for full trace.\n\nIn main.iyi:5:14\n\n 5 | puts area(3, \"4\")\n                  ^\nError: expected argument #2 to 'area' to be Int32, not String\n\nOverloads are:\n - area(width : Int32, height : Int32)\n",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": [
+    {
+     "file": "main.iyi",
+     "line": 5,
+     "column": 14,
+     "size": 0,
+     "message": "expected argument #2 to 'area' to be Int32, not String\n\nOverloads are:\n - area(width : Int32, height : Int32)"
+    }
+   ],
+   "formatted": "def area(width : Int32, height : Int32) : Int32\n  width * height\nend\n\nputs area(3, \"4\")\n",
+   "duration_ms": {
+    "compile": 54,
+    "run": 0,
+    "total": 54
+   },
+   "check_exit": 1
+  },
+  "err/nocase": {
+   "source": "enum Light\n  Red\n  Amber\n  Green\nend\n\ndef next_light(light : Light) : Light\n  case light\n  in Light::Red   then Light::Green\n  in Light::Green then Light::Amber\n  end\nend\n\nputs next_light(Light::Red)\n",
+   "stdin": "",
+   "phase": "compile",
+   "exit_code": 1,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "",
+   "stderr": "Showing last frame. Use --error-trace for full trace.\n\nIn main.iyi:8:3\n\n 8 | case light\n     ^\nError: case is not exhaustive for enum Light.\n\nMissing members:\n - Amber\n",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": [
+    {
+     "file": "main.iyi",
+     "line": 14,
+     "column": 6,
+     "size": 10,
+     "message": "instantiating 'next_light(Light)'"
+    },
+    {
+     "file": "main.iyi",
+     "line": 8,
+     "column": 3,
+     "size": 0,
+     "message": "case is not exhaustive for enum Light.\n\nMissing members:\n - Amber"
+    }
+   ],
+   "formatted": "enum Light\n  Red\n  Amber\n  Green\nend\n\ndef next_light(light : Light) : Light\n  case light\n  in Light::Red   then Light::Green\n  in Light::Green then Light::Amber\n  end\nend\n\nputs next_light(Light::Red)\n",
+   "duration_ms": {
+    "compile": 64,
+    "run": 0,
+    "total": 64
+   },
+   "check_exit": 1
+  },
+  "err/typo": {
+   "source": "names = [\"Ada\", \"Grace\", \"Linus\"]\nnames.each do |name|\n  put \"Merhaba, #{name}\"\nend\n",
+   "stdin": "",
+   "phase": "compile",
+   "exit_code": 1,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "",
+   "stderr": "Showing last frame. Use --error-trace for full trace.\n\nIn main.iyi:3:3\n\n 3 | put \"Merhaba, #{name}\"\n     ^--\nError: undefined method 'put' for top-level\n\nDid you mean 'puts'?\n",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": [
+    {
+     "file": "main.iyi",
+     "line": 3,
+     "column": 3,
+     "size": 3,
+     "message": "undefined method 'put' for top-level\nDid you mean 'puts'?",
+     "suggested_edit": {
+      "file": "main.iyi",
+      "line": 3,
+      "column": 3,
+      "size": 3,
+      "replacement": "puts"
+     }
+    }
+   ],
+   "formatted": "names = [\"Ada\", \"Grace\", \"Linus\"]\nnames.each do |name|\n  put \"Merhaba, #{name}\"\nend\n",
+   "duration_ms": {
+    "compile": 57,
+    "run": 0,
+    "total": 57
+   },
+   "check_exit": 1
+  },
+  "err/typo.fixed": {
+   "source": "names = [\"Ada\", \"Grace\", \"Linus\"]\nnames.each do |name|\n  puts \"Merhaba, #{name}\"\nend\n",
+   "stdin": "",
+   "phase": "run",
+   "exit_code": 0,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "Merhaba, Ada\nMerhaba, Grace\nMerhaba, Linus\n",
+   "stderr": "",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "names = [\"Ada\", \"Grace\", \"Linus\"]\nnames.each do |name|\n  puts \"Merhaba, #{name}\"\nend\n",
+   "duration_ms": {
+    "compile": 210,
+    "run": 2,
+    "total": 212
+   },
+   "check_exit": 0
+  },
+  "err/unsafe": {
+   "source": "lib LibC\n  fun getpid : Int32\nend\n\nputs LibC.getpid > 0\n",
+   "stdin": "",
+   "phase": "compile",
+   "exit_code": 1,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "",
+   "stderr": "Showing last frame. Use --error-trace for full trace.\n\nIn main.iyi:1:1\n\n 1 | lib LibC\n     ^\nError: `lib LibC` declares C functions the compiler does not check, and `main.iyi` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its first statement: `@[Unsafe(\"...\")]` (SPEC.md III.13)\n",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": [
+    {
+     "file": "main.iyi",
+     "line": 1,
+     "column": 1,
+     "size": 0,
+     "message": "`lib LibC` declares C functions the compiler does not check, and `main.iyi` is not marked unsafe (1 more place in this module does the same). If this module handles raw memory, say why above its first statement: `@[Unsafe(\"...\")]` (SPEC.md III.13)",
+     "spec": [
+      "III.13"
+     ],
+     "suggested_edit": {
+      "file": "main.iyi",
+      "line": 1,
+      "column": 1,
+      "size": 1,
+      "replacement": "@[Unsafe(\"declares the C library `LibC`, line 1\")]\nl"
+     }
+    }
+   ],
+   "formatted": "lib LibC\n  fun getpid : Int32\nend\n\nputs LibC.getpid > 0\n",
+   "duration_ms": {
+    "compile": 60,
+    "run": 0,
+    "total": 60
+   },
+   "check_exit": 1
+  },
+  "err/unsafe.fixed": {
+   "source": "@[Unsafe(\"declares the C library `LibC`, line 1\")]\nlib LibC\n  fun getpid : Int32\nend\n\nputs LibC.getpid > 0\n",
+   "stdin": "",
+   "phase": "run",
+   "exit_code": 0,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "true\n",
+   "stderr": "",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "@[Unsafe(\"declares the C library `LibC`, line 1\")]\nlib LibC\n  fun getpid : Int32\nend\n\nputs LibC.getpid > 0\n",
+   "duration_ms": {
+    "compile": 203,
+    "run": 2,
+    "total": 205
+   },
+   "check_exit": 0
+  },
+  "tour/01.solve": {
+   "source": "puts \"Merhaba, iyi\"\n",
+   "stdin": "",
+   "phase": "run",
+   "exit_code": 0,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "Merhaba, iyi\n",
+   "stderr": "",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "puts \"Merhaba, iyi\"\n",
+   "duration_ms": {
+    "compile": 175,
+    "run": 2,
+    "total": 177
+   },
+   "check_exit": 0
+  },
+  "tour/01.start": {
+   "source": "puts \"Hello\"\n",
+   "stdin": "",
+   "phase": "run",
+   "exit_code": 0,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "Hello\n",
+   "stderr": "",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "puts \"Hello\"\n",
+   "duration_ms": {
+    "compile": 184,
+    "run": 2,
+    "total": 186
+   },
+   "check_exit": 0
+  },
+  "tour/02.solve": {
+   "source": "name = \"Ada\"\nputs \"Hello, #{name}\"\n",
+   "stdin": "",
+   "phase": "run",
+   "exit_code": 0,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "Hello, Ada\n",
+   "stderr": "",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "name = \"Ada\"\nputs \"Hello, #{name}\"\n",
+   "duration_ms": {
+    "compile": 186,
+    "run": 2,
+    "total": 188
+   },
+   "check_exit": 0
+  },
+  "tour/02.start": {
+   "source": "name = \"Ada\"\nputs \"Hello, name\"\n",
+   "stdin": "",
+   "phase": "run",
+   "exit_code": 0,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "Hello, name\n",
+   "stderr": "",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "name = \"Ada\"\nputs \"Hello, name\"\n",
+   "duration_ms": {
+    "compile": 204,
+    "run": 2,
+    "total": 206
+   },
+   "check_exit": 0
+  },
+  "tour/03.solve": {
+   "source": "total = 0\n(1..100).each { |i| total = total + i }\nputs total\n",
+   "stdin": "",
+   "phase": "run",
+   "exit_code": 0,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "5050\n",
+   "stderr": "",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "total = 0\n(1..100).each { |i| total = total + i }\nputs total\n",
+   "duration_ms": {
+    "compile": 170,
+    "run": 2,
+    "total": 172
+   },
+   "check_exit": 0
+  },
+  "tour/03.start": {
+   "source": "total = 0\n(1..10).each { |i| total = total + i }\nputs total\n",
+   "stdin": "",
+   "phase": "run",
+   "exit_code": 0,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "55\n",
+   "stderr": "",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "total = 0\n(1..10).each { |i| total = total + i }\nputs total\n",
+   "duration_ms": {
+    "compile": 173,
+    "run": 2,
+    "total": 175
+   },
+   "check_exit": 0
+  },
+  "tour/04.solve": {
+   "source": "numbers = [3, 1, 4, 1, 5, 9, 2, 6]\nputs numbers.select { |n| n > 3 }.join(\",\")\n",
+   "stdin": "",
+   "phase": "run",
+   "exit_code": 0,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "4,5,9,6\n",
+   "stderr": "",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "numbers = [3, 1, 4, 1, 5, 9, 2, 6]\nputs numbers.select { |n| n > 3 }.join(\",\")\n",
+   "duration_ms": {
+    "compile": 172,
+    "run": 2,
+    "total": 174
+   },
+   "check_exit": 0
+  },
+  "tour/04.start": {
+   "source": "numbers = [3, 1, 4, 1, 5, 9, 2, 6]\nputs numbers.join(\",\")\n",
+   "stdin": "",
+   "phase": "run",
+   "exit_code": 0,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "3,1,4,1,5,9,2,6\n",
+   "stderr": "",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "numbers = [3, 1, 4, 1, 5, 9, 2, 6]\nputs numbers.join(\",\")\n",
+   "duration_ms": {
+    "compile": 181,
+    "run": 2,
+    "total": 183
+   },
+   "check_exit": 0
+  },
+  "tour/05.solve": {
+   "source": "def double(n : Int32) : Int32\n  n * 2\nend\n\nputs double(21)\n",
+   "stdin": "",
+   "phase": "run",
+   "exit_code": 0,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "42\n",
+   "stderr": "",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "def double(n : Int32) : Int32\n  n * 2\nend\n\nputs double(21)\n",
+   "duration_ms": {
+    "compile": 195,
+    "run": 2,
+    "total": 197
+   },
+   "check_exit": 0
+  },
+  "tour/05.start": {
+   "source": "def double(n : Int32) : Int32\n  n * 2\nend\n\nputs double(\"21\")\n",
+   "stdin": "",
+   "phase": "compile",
+   "exit_code": 1,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "",
+   "stderr": "Showing last frame. Use --error-trace for full trace.\n\nIn main.iyi:5:13\n\n 5 | puts double(\"21\")\n                 ^\nError: expected argument #1 to 'double' to be Int32, not String\n\nOverloads are:\n - double(n : Int32)\n",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": [
+    {
+     "file": "main.iyi",
+     "line": 5,
+     "column": 13,
+     "size": 0,
+     "message": "expected argument #1 to 'double' to be Int32, not String\n\nOverloads are:\n - double(n : Int32)"
+    }
+   ],
+   "formatted": "def double(n : Int32) : Int32\n  n * 2\nend\n\nputs double(\"21\")\n",
+   "duration_ms": {
+    "compile": 55,
+    "run": 0,
+    "total": 55
+   },
+   "check_exit": 1
+  },
+  "tour/06.solve": {
+   "source": "trait Greet\n  abstract def greet : String\nend\n\nstruct Cat\nend\n\nimpl Greet for Cat\n  def greet : String\n    \"miyav\"\n  end\nend\n\nputs Cat.new.greet\n",
+   "stdin": "",
+   "phase": "run",
+   "exit_code": 0,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "miyav\n",
+   "stderr": "",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "trait Greet\n  abstract def greet : String\nend\n\nstruct Cat\nend\n\nimpl Greet for Cat\n  def greet : String\n    \"miyav\"\n  end\nend\n\nputs Cat.new.greet\n",
+   "duration_ms": {
+    "compile": 206,
+    "run": 2,
+    "total": 208
+   },
+   "check_exit": 0
+  },
+  "tour/06.start": {
+   "source": "trait Greet\n  abstract def greet : String\nend\n\nstruct Cat\nend\n\nimpl Greet for Cat\nend\n\nputs Cat.new.greet\n",
+   "stdin": "",
+   "phase": "compile",
+   "exit_code": 1,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "",
+   "stderr": "Showing last frame. Use --error-trace for full trace.\n\nIn main.iyi:8:6\n\n 8 | impl Greet for Cat\n          ^\nError: impl Greet for Cat is missing a method required by the trait: greet\n",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": [
+    {
+     "file": "main.iyi",
+     "line": 8,
+     "column": 6,
+     "size": 0,
+     "message": "impl Greet for Cat is missing a method required by the trait: greet"
+    }
+   ],
+   "formatted": "trait Greet\n  abstract def greet : String\nend\n\nstruct Cat\nend\n\nimpl Greet for Cat\nend\n\nputs Cat.new.greet\n",
+   "duration_ms": {
+    "compile": 38,
+    "run": 0,
+    "total": 38
+   },
+   "check_exit": 1
+  },
+  "tour/07.solve": {
+   "source": "enum Light\n  Red\n  Amber\n  Green\nend\n\ndef next_light(light : Light) : Light\n  case light\n  in Light::Red   then Light::Green\n  in Light::Green then Light::Amber\n  in Light::Amber then Light::Red\n  end\nend\n\nputs next_light(Light::Amber)\n",
+   "stdin": "",
+   "phase": "run",
+   "exit_code": 0,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "Red\n",
+   "stderr": "",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "enum Light\n  Red\n  Amber\n  Green\nend\n\ndef next_light(light : Light) : Light\n  case light\n  in Light::Red   then Light::Green\n  in Light::Green then Light::Amber\n  in Light::Amber then Light::Red\n  end\nend\n\nputs next_light(Light::Amber)\n",
+   "duration_ms": {
+    "compile": 207,
+    "run": 2,
+    "total": 209
+   },
+   "check_exit": 0
+  },
+  "tour/07.start": {
+   "source": "enum Light\n  Red\n  Amber\n  Green\nend\n\ndef next_light(light : Light) : Light\n  case light\n  in Light::Red   then Light::Green\n  in Light::Green then Light::Amber\n  end\nend\n\nputs next_light(Light::Amber)\n",
+   "stdin": "",
+   "phase": "compile",
+   "exit_code": 1,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "",
+   "stderr": "Showing last frame. Use --error-trace for full trace.\n\nIn main.iyi:8:3\n\n 8 | case light\n     ^\nError: case is not exhaustive for enum Light.\n\nMissing members:\n - Amber\n",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": [
+    {
+     "file": "main.iyi",
+     "line": 14,
+     "column": 6,
+     "size": 10,
+     "message": "instantiating 'next_light(Light)'"
+    },
+    {
+     "file": "main.iyi",
+     "line": 8,
+     "column": 3,
+     "size": 0,
+     "message": "case is not exhaustive for enum Light.\n\nMissing members:\n - Amber"
+    }
+   ],
+   "formatted": "enum Light\n  Red\n  Amber\n  Green\nend\n\ndef next_light(light : Light) : Light\n  case light\n  in Light::Red   then Light::Green\n  in Light::Green then Light::Amber\n  end\nend\n\nputs next_light(Light::Amber)\n",
+   "duration_ms": {
+    "compile": 64,
+    "run": 0,
+    "total": 64
+   },
+   "check_exit": 1
+  },
+  "tour/08.solve": {
+   "source": "inputs = [\"12\", \"x\", \"7\"]\nputs inputs.map { |text| text.to_i? }.compact.sum\n",
+   "stdin": "",
+   "phase": "run",
+   "exit_code": 0,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "19\n",
+   "stderr": "",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "inputs = [\"12\", \"x\", \"7\"]\nputs inputs.map { |text| text.to_i? }.compact.sum\n",
+   "duration_ms": {
+    "compile": 188,
+    "run": 2,
+    "total": 190
+   },
+   "check_exit": 0
+  },
+  "tour/08.start": {
+   "source": "inputs = [\"12\", \"x\", \"7\"]\nputs inputs.map { |text| text.to_i? }\n",
+   "stdin": "",
+   "phase": "run",
+   "exit_code": 0,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "[12, nil, 7]\n",
+   "stderr": "",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "inputs = [\"12\", \"x\", \"7\"]\nputs inputs.map { |text| text.to_i? }\n",
+   "duration_ms": {
+    "compile": 180,
+    "run": 2,
+    "total": 182
+   },
+   "check_exit": 0
+  },
+  "tour/09.solve": {
+   "source": "def both : Tuple(Int32, Int32) | Panicked\n  group do |g|\n    a = g.spawn { 6 * 7 }\n    b = g.spawn { 2 ** 10 }\n  end!\nend\n\nputs both\n",
+   "stdin": "",
+   "phase": "run",
+   "exit_code": 0,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "{42, 1024}\n",
+   "stderr": "",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": null,
+   "formatted": "def both : Tuple(Int32, Int32) | Panicked\n  group do |g|\n    a = g.spawn { 6 * 7 }\n    b = g.spawn { 2 ** 10 }\n  end!\nend\n\nputs both\n",
+   "duration_ms": {
+    "compile": 188,
+    "run": 2,
+    "total": 190
+   },
+   "check_exit": 0
+  },
+  "tour/09.start": {
+   "source": "def both : Tuple(Int32, Int32) | Panicked\n  group do |g|\n    a = g.spawn { 6 * 7 }\n  end!\nend\n\nputs both\n",
+   "stdin": "",
+   "phase": "compile",
+   "exit_code": 1,
+   "signal": null,
+   "timed_out": false,
+   "stdout": "",
+   "stderr": "Showing last frame. Use --error-trace for full trace.\n\nIn main.iyi:1:12\n\n 1 | def both : Tuple(Int32, Int32) | Panicked\n                ^\nError: method ::both must return (Panicked | Tuple(Int32, Int32)) but it is returning (Panicked | Tuple(Int32))\n\nTuple(Int32) is not in the declared type\n",
+   "stdout_truncated": false,
+   "stderr_truncated": false,
+   "diagnostics": [
+    {
+     "file": "main.iyi",
+     "line": 1,
+     "column": 1,
+     "size": 4,
+     "message": "instantiating 'both()'"
+    },
+    {
+     "file": "main.iyi",
+     "line": 1,
+     "column": 12,
+     "size": 0,
+     "message": "method ::both must return (Panicked | Tuple(Int32, Int32)) but it is returning (Panicked | Tuple(Int32))\nTuple(Int32) is not in the declared type"
+    }
+   ],
+   "formatted": "def both : Tuple(Int32, Int32) | Panicked\n  group do |g|\n    a = g.spawn { 6 * 7 }\n  end!\nend\n\nputs both\n",
+   "duration_ms": {
+    "compile": 91,
+    "run": 0,
+    "total": 91
+   },
+   "check_exit": 1
+  }
+ }
+}

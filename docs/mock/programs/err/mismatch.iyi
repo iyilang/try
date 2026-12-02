@@ -1,0 +1,5 @@
+def area(width : Int32, height : Int32) : Int32
+  width * height
+end
+
+puts area(3, "4")
