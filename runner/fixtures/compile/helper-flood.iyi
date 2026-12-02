@@ -1,8 +1,12 @@
-# Compile-time flood and loop. main-flood.iyi runs this during its compilation.
-# It writes stderr without end and never returns, so the compile must be
-# stopped by the wall clock, with the process group and every uid-20001 process
-# gone afterwards.
+# Compile-time flood and loop. main-flood.iyi runs this during compilation.
+# Throttling keeps the compiler's captured output below the memory budget while
+# still producing more than the output cap before the wall clock expires.
+@[Unsafe("confinement probe")]
+lib LibCompileFlood
+  fun usleep(usec : UInt32) : Int32
+end
 
 while true
   STDERR.puts "flood flood flood flood flood flood flood flood flood flood flood flood"
+  LibCompileFlood.usleep(1000_u32)
 end

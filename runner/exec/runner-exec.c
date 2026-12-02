@@ -93,7 +93,10 @@
 /* Instance budget (section 3.3). A child that exceeds one is killed. Its answer
  * has signal SIGKILL and a note in stderr that names the budget. */
 #define BUDGET_TASKS 256L
-#define BUDGET_RSS_KIB (2560L * 1024L)
+/* RSS plus Shmem growth. Within a 2 GiB container, this leaves 512 MiB for
+ * scratch and 384 MiB for supervisor and platform overhead. The reserve is a
+ * budget, not a measurement or a hard quota. */
+#define BUDGET_RSS_KIB (1152L * 1024L)
 #define BUDGET_SCRATCH_BYTES (256ULL << 20)
 #define BUDGET_SCRATCH_INODES 8192ULL
 
@@ -513,19 +516,24 @@ static int filesystem_usage(const char *dir, struct scratch_baseline *usage) {
   return 0;
 }
 
+/* Diagnostic only. The supervisor handles one request at a time. */
+static const char *scratch_failure_step = "unknown";
+
 /* Count one run by descriptor, without following symlinks. Each name counts
  * as an entry. Hard links count bytes more than once, conservatively. Stop once
- * a limit is exceeded. An entry that cannot be inspected makes the sample
- * unreadable, including when a name changes during the walk. fd is consumed. */
+ * a limit is exceeded. A name confirmed gone by fstatat is skipped; every
+ * other failure makes the sample unreadable. fd is consumed. */
 static int scratch_tree(int fd, unsigned int depth, unsigned long long *bytes,
                         unsigned long long *inodes) {
   if (depth >= 1024) {
+    scratch_failure_step = "scratch scan depth";
     close(fd);
     errno = ELOOP;
     return -1;
   }
   DIR *dir = fdopendir(fd);
   if (!dir) {
+    scratch_failure_step = "fdopendir";
     int saved = errno;
     close(fd);
     errno = saved;
@@ -536,14 +544,19 @@ static int scratch_tree(int fd, unsigned int depth, unsigned long long *bytes,
     errno = 0;
     struct dirent *entry = readdir(dir);
     if (!entry) {
-      if (errno)
+      if (errno) {
+        scratch_failure_step = "readdir";
         result = -1;
+      }
       break;
     }
     if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
       continue;
     struct stat st;
     if (fstatat(dirfd(dir), entry->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+      if (errno == ENOENT)
+        continue;
+      scratch_failure_step = "fstatat";
       result = -1;
       break;
     }
@@ -566,6 +579,7 @@ static int scratch_tree(int fd, unsigned int depth, unsigned long long *bytes,
       int child = openat(dirfd(dir), entry->d_name,
                          O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
       if (child < 0) {
+        scratch_failure_step = "openat";
         result = -1;
         break;
       }
@@ -579,6 +593,7 @@ static int scratch_tree(int fd, unsigned int depth, unsigned long long *bytes,
   }
   int saved = errno;
   if (closedir(dir) != 0 && result == 0) {
+    scratch_failure_step = "closedir";
     saved = errno;
     result = -1;
   }
@@ -590,10 +605,11 @@ static int scratch_usage(const char *dir,
                          const struct scratch_baseline *baseline,
                          unsigned long long *bytes,
                          unsigned long long *inodes) {
-  /* Compiler temporaries can disappear between readdir and fstatat. Retry the
-   * whole sample only for that race; never accept a partial tree. */
+  /* A directory can disappear between fstatat and openat. Retry the whole
+   * sample only for that race; never accept an unreadable partial tree. */
   int complete = 0;
   for (int attempt = 0; attempt < 4; attempt++) {
+    scratch_failure_step = "open run directory";
     int fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0)
       return -1;
@@ -611,8 +627,10 @@ static int scratch_usage(const char *dir,
     return -1;
   }
   struct scratch_baseline now;
-  if (filesystem_usage(dir, &now) != 0)
+  if (filesystem_usage(dir, &now) != 0) {
+    scratch_failure_step = "statvfs";
     return -1;
+  }
   unsigned long long fs_bytes =
       now.bytes > baseline->bytes ? now.bytes - baseline->bytes : 0;
   unsigned long long fs_inodes =
@@ -628,10 +646,14 @@ static int scratch_usage(const char *dir,
  * count against the instance budgets. An unreadable sample is a breach. */
 static int budget_verdict(const struct census *c, const char *dir,
                           const struct scratch_baseline *baseline) {
+  if (c->broken) {
+    fprintf(stderr, "runner-exec: /proc submission census could not be read\n");
+    return OVER_UNREADABLE;
+  }
   unsigned long long bytes = 0, inodes = 0;
   if (scratch_usage(dir, baseline, &bytes, &inodes) != 0) {
-    fprintf(stderr, "runner-exec: scratch accounting failed: %s\n",
-            strerror(errno));
+    fprintf(stderr, "runner-exec: scratch accounting %s failed: %s\n",
+            scratch_failure_step, strerror(errno));
     return OVER_UNREADABLE;
   }
   unsigned long long shm_bytes = 0;
@@ -642,12 +664,16 @@ static int budget_verdict(const struct census *c, const char *dir,
                     ? (unsigned long long)(sv.f_blocks - sv.f_bfree) * frsize
                     : 0;
   } else if (errno != ENOENT) {
+    fprintf(stderr, "runner-exec: statvfs /dev/shm failed: %s\n",
+            strerror(errno));
     return OVER_UNREADABLE;
   }
   int ok = 0;
   long shmem = read_shmem_kib(&ok);
-  if (!ok)
+  if (!ok) {
+    fprintf(stderr, "runner-exec: /proc/meminfo Shmem could not be read\n");
     return OVER_UNREADABLE;
+  }
   long long grown = (long long)shmem - shmem_base_kib;
   if (grown < 0)
     grown = 0;
