@@ -590,13 +590,26 @@ static int scratch_usage(const char *dir,
                          const struct scratch_baseline *baseline,
                          unsigned long long *bytes,
                          unsigned long long *inodes) {
-  int fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-  if (fd < 0)
+  /* Compiler temporaries can disappear between readdir and fstatat. Retry the
+   * whole sample only for that race; never accept a partial tree. */
+  int complete = 0;
+  for (int attempt = 0; attempt < 4; attempt++) {
+    int fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+      return -1;
+    *bytes = 0;
+    *inodes = 0;
+    if (scratch_tree(fd, 0, bytes, inodes) == 0) {
+      complete = 1;
+      break;
+    }
+    if (errno != ENOENT)
+      return -1;
+  }
+  if (!complete) {
+    errno = ENOENT;
     return -1;
-  *bytes = 0;
-  *inodes = 0;
-  if (scratch_tree(fd, 0, bytes, inodes) != 0)
-    return -1;
+  }
   struct scratch_baseline now;
   if (filesystem_usage(dir, &now) != 0)
     return -1;
@@ -616,8 +629,11 @@ static int scratch_usage(const char *dir,
 static int budget_verdict(const struct census *c, const char *dir,
                           const struct scratch_baseline *baseline) {
   unsigned long long bytes = 0, inodes = 0;
-  if (scratch_usage(dir, baseline, &bytes, &inodes) != 0)
+  if (scratch_usage(dir, baseline, &bytes, &inodes) != 0) {
+    fprintf(stderr, "runner-exec: scratch accounting failed: %s\n",
+            strerror(errno));
     return OVER_UNREADABLE;
+  }
   unsigned long long shm_bytes = 0;
   struct statvfs sv;
   if (statvfs("/dev/shm", &sv) == 0) {
