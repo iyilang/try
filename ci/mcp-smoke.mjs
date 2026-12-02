@@ -10,6 +10,8 @@ if (!front) throw new Error('usage: node ci/mcp-smoke.mjs FRONT_BINARY');
 let runnerCalls = 0;
 let guidesCalls = 0;
 let lastGuideLimit;
+// Upstream guide requests by kind, so a test can show what did or did not reach the guides.
+const hits = { index: 0, chapter: 0, big: 0, search: 0, slow: 0, hang: 0 };
 const children = [];
 const servers = [];
 const server = async (handler) => {
@@ -39,13 +41,24 @@ const runner = await server(async (req, res) => {
     compile_ms: 10, run_ms: 5, compiler: 'iyi 0.22.0'
   });
 });
-const guides = await server((req, res) => {
+const guides = await server(async (req, res) => {
   guidesCalls++;
   const url = new URL(req.url, 'http://fixture');
-  if (url.pathname === '/guides.json') return json(res, 200, { parts: [{ id: 'start', title: 'Start', chapters: [{ slug: 'first-program', title: 'First program', order: 1, summary: 'A program', url: `${guides}/first-program`, markdown_url: `${guides}/first-program.md`, spec: ['III.13'] }] }] });
-  if (url.pathname === '/first-program.md') { res.writeHead(200, { 'Content-Type': 'text/markdown' }); return res.end('# First program\n\nIntroduction.\n\n## Output\n\nThe result.\n\n## Next\n\nContinue.\n'); }
+  if (url.pathname === '/guides.json') {
+    hits.index++;
+    return json(res, 200, { parts: [{ id: 'start', title: 'Start', chapters: [
+      { slug: 'first-program', title: 'First program', order: 1, summary: 'A program', url: `${guides}/first-program`, markdown_url: `${guides}/first-program.md`, spec: ['III.13'] },
+      { slug: 'big-program', title: 'Big program', order: 2, summary: 'A program too large to serve', url: `${guides}/big-program`, markdown_url: `${guides}/big-program.md`, spec: [] },
+    ] }] });
+  }
+  if (url.pathname === '/first-program.md') { hits.chapter++; res.writeHead(200, { 'Content-Type': 'text/markdown' }); return res.end('# First program\n\nIntroduction.\n\n## Output\n\nThe result.\n\n## Next\n\nContinue.\n'); }
+  if (url.pathname === '/big-program.md') { hits.big++; res.writeHead(200, { 'Content-Type': 'text/markdown' }); return res.end('# Big program\n\n## Output\n\n' + 'x'.repeat(300 * 1024) + '\n'); }
   if (url.pathname === '/search') {
+    const query = url.searchParams.get('q');
     lastGuideLimit = url.searchParams.get('limit');
+    if (query === '__slow__') { hits.slow++; await delay(1500); }
+    else if (query === '__hang__') { hits.hang++; await delay(4000); if (res.destroyed || res.writableEnded) return; }
+    else hits.search++;
     const results = Array.from({ length: Number(lastGuideLimit) }, (_, n) => ({ slug: 'first-program', title: 'First program', heading: 'Output', url: '/first-program#output', snippet: `The result ${n}.` }));
     return json(res, 200, { results });
   }
@@ -193,6 +206,52 @@ try {
   result = await call(base, 'read_guide', { slug: '../secret' });
   assert.equal(result.body.result.isError, true);
   assert.equal(guidesCalls, beforeInvalidGuide);
+  // Guide bounds (TRY-MCP-GUIDES-001): a client's bucket, the slot gate, the
+  // deadline, the size limit and the caches. Each test uses its own address.
+  const bucketIp = '192.0.2.60';
+  const beforeBucket = hits.search;
+  let served = 0;
+  let limited = 0;
+  for (let n = 0; n < 12; n++) {
+    result = await call(base, 'search_guides', { query: `bucket-${n}` }, { ip: bucketIp });
+    if (result.body.result.isError) {
+      assert.equal(result.body.result.structuredContent.status, 429, 'an over-bucket guide call must be rate-limited');
+      assert.ok(result.body.result.structuredContent.retry_after > 0);
+      limited++;
+    } else {
+      served++;
+    }
+  }
+  assert.equal(served, 8, 'a client gets its bucket of upstream fetches');
+  assert.equal(limited, 4, 'the calls past the bucket must be refused');
+  assert.equal(hits.search - beforeBucket, 8, 'refused guide calls must not reach the upstream');
+  const beforeGate = hits.slow;
+  const gate = await Promise.all([61, 62, 63, 64, 65].map((n) => call(base, 'search_guides', { query: '__slow__' }, { ip: `192.0.2.${n}` })));
+  const busy = gate.filter((r) => r.body.result.isError);
+  assert.equal(busy.length, 1, 'with four slots, the fifth concurrent guide call is refused');
+  assert.equal(busy[0].body.result.structuredContent.status, 503);
+  assert.match(busy[0].body.result.structuredContent.type, /guides-unavailable$/);
+  assert.equal(hits.slow - beforeGate, 4, 'the refused call must not reach the upstream');
+  const hangStart = performance.now();
+  result = await call(base, 'search_guides', { query: '__hang__' }, { ip: '192.0.2.66' });
+  assert.equal(result.body.result.structuredContent.status, 503);
+  assert.match(result.body.result.structuredContent.type, /guides-unavailable$/);
+  assert.ok(performance.now() - hangStart < 4500, 'a hung upstream must answer inside the deadline');
+  assert.equal(hits.hang, 1);
+  const beforeBig = hits.big;
+  result = await call(base, 'read_guide', { slug: 'big-program' }, { ip: '192.0.2.67' });
+  assert.equal(result.body.result.structuredContent.status, 503, 'an upstream answer past its size limit must be refused');
+  assert.equal(hits.big - beforeBig, 1);
+  const cachedFront = await startFront();
+  const beforeChapter = hits.chapter;
+  await call(cachedFront, 'read_guide', { slug: 'first-program', section: 'output' }, { ip: '192.0.2.68' });
+  result = await call(cachedFront, 'read_guide', { slug: 'first-program', section: 'output' }, { ip: '192.0.2.68' });
+  assert.match(result.body.result.structuredContent.markdown, /The result/);
+  assert.equal(hits.chapter - beforeChapter, 1, 'a repeat read must be served from the cache');
+  const beforeRepeat = hits.search;
+  await call(cachedFront, 'search_guides', { query: 'cache-me' }, { ip: '192.0.2.68' });
+  await call(cachedFront, 'search_guides', { query: 'cache-me' }, { ip: '192.0.2.68' });
+  assert.equal(hits.search - beforeRepeat, 1, 'a repeat search must be served from the cache');
   const beforeOversize = runnerCalls;
   for (const [key, code] of [['source', 'source-too-large'], ['stdin', 'stdin-too-large']]) {
     result = await call(base, 'run', { source: 'puts 1', [key]: 'é'.repeat(32769) });
@@ -203,6 +262,14 @@ try {
   assert.equal(runnerCalls, beforeOversize, 'oversized arguments must not reach runner');
   const huge = await fetch(base + '/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: 'x'.repeat(1048577) });
   assert.equal(huge.status, 413, 'framework must reject oversized JSON-RPC body');
+  // A JSON-RPC batch of two well-formed run calls is refused before any tool runs.
+  const beforeBatch = runnerCalls;
+  const batchItem = (n) => ({ jsonrpc: '2.0', id: n, method: 'tools/call', params: { name: 'run', arguments: { source: `puts ${n}`, fresh: true }, _meta: { 'io.modelcontextprotocol/protocolVersion': modern, 'io.modelcontextprotocol/clientCapabilities': {} } } });
+  const batch = await fetch(base + '/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'Fastly-Client-IP': '192.0.2.69', 'MCP-Protocol-Version': modern, 'Mcp-Method': 'tools/call', 'Mcp-Name': 'run' }, body: JSON.stringify([batchItem(1), batchItem(2)]) });
+  const batchBody = await batch.json();
+  assert.equal(runnerCalls, beforeBatch, 'a JSON-RPC batch must not reach the runner');
+  assert.equal(batch.status, 400, 'a JSON-RPC batch must be refused');
+  assert.equal(batchBody.error.code, -32600);
   const ip = '192.0.2.33';
   for (let n = 0; n < 10; n++) {
     const r = await fetch(base + '/api/v1/run', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Fastly-Client-IP': ip }, body: JSON.stringify({ source: `puts ${n}`, fresh: true }) });
@@ -246,6 +313,15 @@ try {
   const blocked = await startFront({ BLOCKLIST: '203.0.113.1/32' });
   result = await call(blocked, 'run', { source: 'puts 1' }, { ip: '203.0.113.1' });
   assert.equal(result.body.result.structuredContent.status, 403);
+  // The blocklist applies to every tool, guide tools included, and a blocked guide call reaches no upstream.
+  const blockedSearches = hits.search;
+  const blockedGuides = guidesCalls;
+  result = await call(blocked, 'search_guides', { query: 'blocked-search' }, { ip: '203.0.113.1' });
+  assert.equal(result.body.result.structuredContent.status, 403, 'the blocklist must apply to search_guides');
+  result = await call(blocked, 'list_guides', {}, { ip: '203.0.113.1' });
+  assert.equal(result.body.result.structuredContent.status, 403, 'the blocklist must apply to list_guides');
+  assert.equal(hits.search, blockedSearches, 'a blocked guide call must not reach the search upstream');
+  assert.equal(guidesCalls, blockedGuides, 'a blocked guide call must not reach the guides');
   const noGuides = await startFront({ GUIDES_URL: '' });
   result = await call(noGuides, 'list_guides', {});
   assert.equal(result.body.result.isError, true);
@@ -254,8 +330,8 @@ try {
   result = await call(missingGuides, 'list_guides', {});
   assert.equal(result.body.result.structuredContent.status, 503);
   assert.match(result.body.result.structuredContent.type, /guides-unavailable$/);
-  console.log(`MCP smoke passed: ${names.length} tools, shared REST limits, budget, blocklist, byte limits, schema parity, guide fixtures and both protocol eras`);
+  console.log(`MCP smoke passed: ${names.length} tools, shared REST limits, budget, blocklist on every tool, guide bounds, byte limits, batch refusal, schema parity, guide fixtures and both protocol eras`);
 } finally {
   for (const child of children) child.kill('SIGTERM');
-  for (const s of servers) await new Promise((resolve) => s.close(resolve));
+  for (const s of servers) { s.closeAllConnections?.(); await new Promise((resolve) => s.close(resolve)); }
 }

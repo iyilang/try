@@ -114,8 +114,8 @@ pub class MCP
   end
 
   def call_tool(id : String, name : String, args : Hash(String, Any), address : String, blocked : Bool) : Reply
+    return tool_problem(id, Problem.new("blocked", "this address is on the blocklist")) if blocked
     if ["run_snippet", "explain_error", "run", "check", "format", "explain"].includes?(name)
-      return tool_problem(id, Problem.new("blocked", "this address is on the blocklist")) if blocked
       if name == "run_snippet" || name == "explain_error"
         allowed = name == "run_snippet" ? ["source", "stdin", "version", "mode", "expect"] : ["source", "version"]
         args.each do |key, value|
@@ -140,7 +140,7 @@ pub class MCP
 
     if name == "list_guides"
       return tool_problem(id, Problem.new("invalid-request", "list_guides takes no arguments")) unless args.empty?
-      output = @guides.list
+      output = @guides.list(address)
     elsif name == "read_guide"
       args.each do |key, value|
         return tool_problem(id, Problem.new("invalid-request", "unexpected read_guide argument")) unless ["slug", "section"].includes?(key)
@@ -149,7 +149,7 @@ pub class MCP
       return tool_problem(id, Problem.new("invalid-request", "slug is required")) if slug.nil?
       section = str_of(args, "section")
       return tool_problem(id, Problem.new("invalid-request", "section must be a string")) if args["section"]? && section.nil?
-      output = @guides.read(slug, section)
+      output = @guides.read(address, slug, section)
     elsif name == "search_guides"
       args.each do |key, value|
         return tool_problem(id, Problem.new("invalid-request", "unexpected search_guides argument")) unless ["query", "limit"].includes?(key)
@@ -158,7 +158,7 @@ pub class MCP
       return tool_problem(id, Problem.new("invalid-request", "query is required")) if query.nil?
       limit = i32_of(args, "limit")
       return tool_problem(id, Problem.new("invalid-request", "limit must be an integer")) if args["limit"]? && limit.nil?
-      output = @guides.search(query, limit || 8)
+      output = @guides.search(address, query, limit || 8)
     else
       return rpc_error(id, -32602, "Unknown tool", 200)
     end
