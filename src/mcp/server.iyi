@@ -116,6 +116,12 @@ pub class MCP
   def call_tool(id : String, name : String, args : Hash(String, Any), address : String, blocked : Bool) : Reply
     if ["run_snippet", "explain_error", "run", "check", "format", "explain"].includes?(name)
       return tool_problem(id, Problem.new("blocked", "this address is on the blocklist")) if blocked
+      if name == "run_snippet" || name == "explain_error"
+        allowed = name == "run_snippet" ? ["source", "stdin", "version", "mode", "expect"] : ["source", "version"]
+        args.each do |key, value|
+          return tool_problem(id, Problem.new("invalid-request", "unexpected " + name + " argument: " + key)) unless allowed.includes?(key)
+        end
+      end
       mode = name == "run_snippet" ? (str_of(args, "mode") || "run") : name
       if name == "run_snippet" && args["mode"]? && str_of(args, "mode").nil?
         return tool_problem(id, Problem.new("invalid-request", "mode must be run, check or format"))

@@ -87,14 +87,6 @@ async function call(base, name, args, options) {
   assert.ok(result.body.result, `${name} must have a result: ${JSON.stringify(result.body)}`);
   return result;
 }
-function sameRunSchema(tool, schema, hasMode = false) {
-  const actual = structuredClone(tool.inputSchema);
-  if (hasMode) {
-    assert.deepEqual(actual.properties.mode, { type: 'string', enum: ['run', 'check', 'format'], default: 'run' });
-    delete actual.properties.mode;
-  }
-  assert.deepEqual(actual, schema, `${tool.name} input schema differs from OpenAPI`);
-}
 try {
   const base = await startFront();
   const openapi = await (await fetch(base + '/openapi.json')).json();
@@ -120,8 +112,16 @@ try {
   const names = tools.map((tool) => tool.name);
   assert.deepEqual(names, ['list_guides', 'read_guide', 'search_guides', 'run_snippet', 'explain_error', 'run', 'check', 'format', 'explain']);
   const schema = openapi.components.schemas.RunRequest;
-  for (const name of ['run', 'check', 'format', 'explain', 'explain_error']) sameRunSchema(tools.find((t) => t.name === name), schema);
-  sameRunSchema(tools.find((t) => t.name === 'run_snippet'), schema, true);
+  const snippet = tools.find((t) => t.name === 'run_snippet').inputSchema;
+  assert.deepEqual(Object.keys(snippet.properties).sort(), ['expect', 'mode', 'source', 'stdin', 'version']);
+  assert.equal(snippet.additionalProperties, false);
+  assert.deepEqual(snippet.properties.mode, { type: 'string', enum: ['run', 'check', 'format'], default: 'run' });
+  for (const key of ['source', 'stdin', 'version', 'expect']) assert.deepEqual(snippet.properties[key], schema.properties[key], `run_snippet ${key} differs from OpenAPI`);
+  const explained = tools.find((t) => t.name === 'explain_error').inputSchema;
+  assert.deepEqual(Object.keys(explained.properties).sort(), ['source', 'version']);
+  assert.equal(explained.additionalProperties, false);
+  for (const key of ['source', 'version']) assert.deepEqual(explained.properties[key], schema.properties[key], `explain_error ${key} differs from OpenAPI`);
+  for (const name of ['run', 'check', 'format', 'explain']) assert.deepEqual(tools.find((t) => t.name === name).inputSchema, schema, `${name} input schema differs from OpenAPI`);
   assert.match(tools.find((t) => t.name === 'run_snippet').description, /untrusted/i);
   assert.equal((await fetch(base + '/mcp')).status, 405);
   assert.equal((await fetch(base + '/mcp')).headers.get('allow'), 'POST');
@@ -146,16 +146,21 @@ try {
     assert.equal((await rpc(base, 'ping', {}, { version })).response.status, 200);
     result = await rpc(base, 'tools/list', {}, { version });
     assert.ok(result.body.result.tools.some((tool) => tool.name === 'run_snippet'));
-    result = await call(base, 'run_snippet', { source: 'puts 2', fresh: true }, { version, ip: version === '2025-11-25' ? '192.0.2.8' : '192.0.2.9' });
+    result = await call(base, 'run_snippet', { source: 'puts 2' }, { version, ip: version === '2025-11-25' ? '192.0.2.8' : '192.0.2.9' });
     assert.equal(result.body.result.structuredContent.stdout, '2\n');
   }
-  result = await call(base, 'run_snippet', { source: 'puts 1 + 1', fresh: true });
+  result = await call(base, 'run_snippet', { source: 'puts 1 + 1' });
   assert.equal(result.body.result.structuredContent.stdout, '2\n');
   assert.equal(result.body.result.content[0].type, 'text');
-  result = await call(base, 'explain_error', { source: 'bad', fresh: true });
+  result = await call(base, 'explain_error', { source: 'bad' });
   assert.equal(result.body.result.structuredContent.clean, false);
   assert.equal(result.body.result.structuredContent.diagnostics[0].message, 'bad source');
   assert.equal(result.body.result.structuredContent.diagnostics[0].spec_sections[0].id, 'III.13');
+  result = await call(base, 'run_snippet', { source: 'puts 1', fresh: true });
+  assert.equal(result.body.result.structuredContent.status, 400, 'run_snippet must not accept fresh');
+  assert.match(result.body.result.structuredContent.type, /invalid-request$/);
+  result = await call(base, 'explain_error', { source: 'puts 1', stdin: 'x' });
+  assert.equal(result.body.result.structuredContent.status, 400, 'explain_error must not accept stdin');
   for (const [name, mode] of [['run', 'run'], ['check', 'check'], ['format', 'format'], ['explain', 'explain']]) {
     result = await call(base, name, { source: 'puts 2', fresh: true });
     assert.equal(result.body.result.structuredContent.mode, mode);
@@ -204,7 +209,7 @@ try {
     assert.equal(r.status, 200);
   }
   const callsBeforeLimit = runnerCalls;
-  result = await call(base, 'run_snippet', { source: 'puts 100', fresh: true }, { ip });
+  result = await call(base, 'run_snippet', { source: 'puts 100' }, { ip });
   assert.equal(result.body.result.isError, true, 'MCP must share REST token bucket');
   assert.equal(result.body.result.structuredContent.status, 429);
   assert.ok(result.body.result.structuredContent.retry_after > 0);
