@@ -177,11 +177,7 @@ pub def load_pages(dir : String, api_text : String, compiler : String) : Pages
   pages.add(read_page(dir + "/pages/about.md", "/about"))
   pages.add(Page.new("/api", "API reference", "The run API, its limits and its errors.", api_text))
   problem_codes.each do |code|
-    if code == "guides-unavailable"
-      pages.add(Page.new("/problems/" + code, "Guides unavailable", "The guides service is unavailable.", "The guides are not available. Wait for the Retry-After interval and try again.\n"))
-    else
-      pages.add(read_page(dir + "/problems/" + code + ".md", "/problems/" + code))
-    end
+    pages.add(read_page(dir + "/problems/" + code + ".md", "/problems/" + code))
   end
   examples = read_examples(dir)
   listing = "# Examples\n\nPrograms that run on the sandbox. Each shows the output recorded when it was checked.\n\n" +
