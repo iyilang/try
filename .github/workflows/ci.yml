@@ -25,6 +25,12 @@ jobs:
   # Builds the runner image, checks the boot gate, and runs one confined
   # submission and one unsafe-mode health check through the container.
   runner-image:
+    strategy:
+      fail-fast: false
+      matrix:
+        layout: [dedicated, shared]
+    env:
+      RUNNER_LAYOUT: ${{ matrix.layout }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -43,5 +49,5 @@ jobs:
         run: cat measure.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: measurements
+          name: measurements-${{ matrix.layout }}
           path: measure.md

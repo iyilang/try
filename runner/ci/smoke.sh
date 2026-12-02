@@ -7,11 +7,7 @@ image=${1:?usage: smoke.sh <image>}
 here=$(cd "$(dirname "$0")/.." && pwd)
 port=9292
 unsafe_port=9293
-run_opts=(
-  --security-opt seccomp=unconfined
-  --security-opt apparmor=unconfined
-  --tmpfs "/scratch:rw,exec,nosuid,size=512m,nr_inodes=65536,mode=0755"
-)
+source "$here/ci/layout.sh"
 
 # Image facts (spec 8.2): the stdlib and daemon are gone, uid 20001 exists,
 # /tmp and /var/tmp are root-owned 0755, no setuid or setgid file remains, and
@@ -55,6 +51,16 @@ wait_for "http://127.0.0.1:$port/health" 200
 health=$(curl -s "http://127.0.0.1:$port/health")
 echo "confined health: $health"
 test "$(echo "$health" | jq -r .confined)" = true
+
+# Runtime mounts can override the image's permissions.
+docker exec try-confined sh -c '
+  for p in /scratch /tmp /var/tmp /var/log /run /dev/shm /dev/mqueue; do
+    [ -d "$p" ] || continue
+    actual=$(stat -c %u:%g:%a "$p")
+    [ "$actual" = 0:0:755 ] || { echo "$p has $actual, wanted 0:0:755" >&2; exit 1; }
+  done
+' || { echo "FAIL: boot did not close runtime mounts" >&2; exit 1; }
+echo "runtime mounts closed"
 
 hello=$(curl -s -X POST "http://127.0.0.1:$port/execute" \
   -H 'Content-Type: application/json' \

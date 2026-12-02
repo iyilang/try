@@ -35,11 +35,7 @@ ok() {
 }
 
 # Both legs share one container shape. Only ALLOW_UNSAFE differs.
-run_opts=(
-  --security-opt seccomp=unconfined
-  --security-opt apparmor=unconfined
-  --tmpfs "/scratch:rw,exec,nosuid,size=512m,nr_inodes=65536,mode=0755"
-)
+source "$here/ci/layout.sh"
 
 wait_health() { # wait_health <port> <expected-code>
   local port=$1 want=$2 code=000
