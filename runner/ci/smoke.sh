@@ -40,7 +40,8 @@ wait_for() { # wait_for <url> <expected-code>
 }
 
 cleanup() {
-  docker rm -f try-confined try-unsafe >/dev/null 2>&1 || true
+  docker rm -f try-confined try-unsafe try-walk-probe \
+    try-boot-writable try-boot-owned try-boot-stale >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -61,6 +62,13 @@ docker exec try-confined sh -c '
   done
 ' || { echo "FAIL: boot did not close runtime mounts" >&2; exit 1; }
 echo "runtime mounts closed"
+actual_layout=$(docker exec try-confined sh -c \
+  'if [ "$(stat -c %d /)" = "$(stat -c %d /scratch)" ]; then echo shared; else echo dedicated; fi')
+if [ "$actual_layout" != "${RUNNER_LAYOUT:-dedicated}" ]; then
+  echo "FAIL: expected ${RUNNER_LAYOUT:-dedicated} scratch, got $actual_layout" >&2
+  exit 1
+fi
+echo "scratch layout: $actual_layout"
 
 hello=$(curl -s -X POST "http://127.0.0.1:$port/execute" \
   -H 'Content-Type: application/json' \
@@ -103,5 +111,33 @@ else
   printf '%s\n' "$plog" | tail -n 5 >&2
   exit 1
 fi
+
+# A writable or submission-owned path outside the run, and stale scratch from
+# an earlier process, must prevent readiness even on a writable root filesystem.
+expect_boot_refusal() {
+  local name=$1 setup=$2 needle=$3 code log
+  docker create --name "try-boot-$name" "${run_opts[@]}" --entrypoint sh "$image" \
+    -c "$setup; exec /usr/local/bin/runner-exec" >/dev/null
+  docker start "try-boot-$name" >/dev/null
+  code=$(timeout 120 docker wait "try-boot-$name" 2>/dev/null || echo running)
+  log=$(docker logs "try-boot-$name" 2>&1 || true)
+  docker rm -f "try-boot-$name" >/dev/null 2>&1 || true
+  if [ "$code" = running ] || [ "$code" = 0 ] ||
+     ! printf '%s\n' "$log" | grep -Fq -- "$needle"; then
+    echo "FAIL: boot accepted $name or lacked '$needle' (exit $code)" >&2
+    printf '%s\n' "$log" >&2
+    return 1
+  fi
+  echo "boot refuses $name (exit $code)"
+}
+expect_boot_refusal writable \
+  'mkdir /unexpected-writable && chmod 0777 /unexpected-writable' \
+  'WRITABLE /unexpected-writable'
+expect_boot_refusal owned \
+  'mkdir /unexpected-owned && chown 20001:20001 /unexpected-owned && chmod 0555 /unexpected-owned' \
+  'OWNED /unexpected-owned'
+expect_boot_refusal stale \
+  'mkdir /scratch/run-stale' \
+  'scratch or runtime mounts are not safe'
 
 echo "runner smoke passed"

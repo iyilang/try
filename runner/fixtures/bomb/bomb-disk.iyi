@@ -1,6 +1,6 @@
 # Disk bomb. Writes 64 MiB files one after another, up to 12.5 GiB in total. The
-# scratch budget (256 MiB) must stop it. The mount itself is 512 MiB, so without
-# the watchdog the writes would fail with ENOSPC and the program would finish.
+# scratch budget (256 MiB) must stop it on both dedicated and shared storage.
+# A dedicated mount is 512 MiB, so without the watchdog writes reach ENOSPC.
 # Expected: signal SIGKILL and the scratch-bytes note in stderr.
 
 @[Unsafe("confinement probe")]

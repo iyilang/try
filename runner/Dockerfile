@@ -39,9 +39,8 @@ FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1
 # iyi links through cc, so the runtime needs gcc and libc6-dev. The selftest
 # and the probes use sh, find, grep, sed, perl and id from the base image.
 #
-# Shared paths are closed here: /tmp and /var/tmp are root-owned 0755, so no
-# submission can leave a file for the next visitor. The runtime mounts
-# /dev/shm and /dev/mqueue writable, so the boot gate closes those (selftest).
+# Image defaults close /tmp and /var/tmp. Runtime mounts can override them:
+# the root supervisor closes and checks the shared paths during boot.
 # Setuid and setgid bits are stripped, and the build fails if any remain.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends gcc libc6-dev ca-certificates \
