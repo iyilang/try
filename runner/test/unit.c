@@ -7,9 +7,11 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 static int scan_fault;
@@ -52,12 +54,91 @@ static int probe_open(const char *path, int flags, ...) {
   return open(path, flags);
 }
 
+#ifndef SYS_pidfd_open
+#define SYS_pidfd_open 434
+#endif
+#ifndef SYS_pidfd_send_signal
+#define SYS_pidfd_send_signal 424
+#endif
+static int pidfd_open_fault;
+static int pidfd_send_fault;
+static int pidfd_kill_emulated;
+static int pidfd_kill_calls;
+static int guard_numeric_kill;
+static int numeric_kill_calls;
+static int fake_status_fd = -1;
+
+static long probe_syscall(long number, ...) {
+  va_list args;
+  va_start(args, number);
+  if (number == SYS_pidfd_open) {
+    int pid = va_arg(args, int);
+    long flags = va_arg(args, long);
+    va_end(args);
+    if (pidfd_open_fault) {
+      errno = pidfd_open_fault;
+      return -1;
+    }
+    return syscall(number, pid, flags);
+  }
+  if (number == SYS_pidfd_send_signal) {
+    int fd = va_arg(args, int);
+    int sig = va_arg(args, int);
+    long info = va_arg(args, long);
+    int flags = va_arg(args, int);
+    va_end(args);
+    if (sig == SIGKILL)
+      pidfd_kill_calls++;
+    if (pidfd_send_fault) {
+      errno = pidfd_send_fault;
+      return -1;
+    }
+    if (pidfd_kill_emulated && sig == SIGKILL)
+      return 0;
+    return syscall(number, fd, sig, info, flags);
+  }
+  va_end(args);
+  errno = ENOSYS;
+  return -1;
+}
+
+static int probe_kill(pid_t pid, int sig) {
+  if (guard_numeric_kill && pid > 0) {
+    numeric_kill_calls++;
+    errno = EPERM;
+    return -1;
+  }
+  return kill(pid, sig);
+}
+
+static int probe_openat(int fd, const char *name, int flags, ...) {
+  if (fake_status_fd >= 0 && strcmp(name, "status") == 0) {
+    if (lseek(fake_status_fd, 0, SEEK_SET) < 0)
+      return -1;
+    return dup(fake_status_fd);
+  }
+  if ((flags & O_CREAT) != 0) {
+    va_list args;
+    va_start(args, flags);
+    mode_t mode = (mode_t)va_arg(args, int);
+    va_end(args);
+    return openat(fd, name, flags, mode);
+  }
+  return openat(fd, name, flags);
+}
+
 #define fstatat probe_fstatat
 #define readdir probe_readdir
 #define open probe_open
+#define openat probe_openat
+#define syscall probe_syscall
+#define kill probe_kill
 #define main runner_exec_main
 #include "../exec/runner-exec.c"
 #undef main
+#undef kill
+#undef syscall
+#undef openat
 #undef open
 #undef readdir
 #undef fstatat
@@ -347,6 +428,139 @@ static void test_census(void) {
   free(bad);
 }
 
+static int pidfd_open_fault_case(int fault, int status_fd) {
+  pid_t child = fork();
+  if (child < 0)
+    return 0;
+  if (child == 0) {
+    struct census c;
+    memset(&c, 0, sizeof c);
+    pidfd_open_fault = fault;
+    fake_status_fd = status_fd;
+    guard_numeric_kill = 1;
+    numeric_kill_calls = 0;
+    census_entry("/proc", (long)getpid(), 1, &c);
+    int expected_broken = fault != ESRCH;
+    _exit(c.broken == expected_broken && numeric_kill_calls == 0 ? 0 : 1);
+  }
+  int status = 0;
+  return waitpid(child, &status, 0) == child && WIFEXITED(status) &&
+         WEXITSTATUS(status) == 0;
+}
+
+static int test_http_status(const char *request) {
+  int sockets[2];
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0)
+    return -1;
+  size_t len = strlen(request);
+  if (write(sockets[0], request, len) != (ssize_t)len) {
+    close(sockets[0]);
+    close(sockets[1]);
+    return -1;
+  }
+  handle(sockets[1]);
+  close(sockets[1]);
+  char response[1024];
+  ssize_t n = read(sockets[0], response, sizeof response - 1);
+  close(sockets[0]);
+  if (n <= 0)
+    return -1;
+  response[n] = '\0';
+  int code = -1;
+  return sscanf(response, "HTTP/1.1 %d", &code) == 1 ? code : -1;
+}
+
+/* A real child keeps /proc nonempty. The test intercepts positive-PID kill so
+ * an unsafe fallback can be observed without ever signalling another process.
+ */
+static int reaper_fault_case(int fault, int status_fd) {
+  pid_t test = fork();
+  if (test < 0)
+    return 0;
+  if (test == 0) {
+    int life[2];
+    if (pipe(life) != 0)
+      _exit(1);
+    pid_t sentinel = fork();
+    if (sentinel < 0)
+      _exit(1);
+    if (sentinel == 0) {
+      close(life[1]);
+      char byte;
+      (void)read(life[0], &byte, 1);
+      _exit(0);
+    }
+    close(life[0]);
+    pidfd_open_fault = fault;
+    fake_status_fd = status_fd;
+    guard_numeric_kill = 1;
+    numeric_kill_calls = 0;
+    reap_failed = 0;
+    ready = 1;
+    int rc = reap_submissions(NULL, NULL, NULL);
+    int execute_status =
+        test_http_status("POST /execute HTTP/1.1\r\nHost: localhost\r\n"
+                         "Content-Length: 2\r\n\r\n{}");
+    int health_status = test_http_status("GET /health HTTP/1.1\r\n\r\n");
+    int ok = rc != 0 && reap_failed && numeric_kill_calls == 0 &&
+             execute_status == 503 && health_status == 503;
+    close(life[1]);
+    waitpid(sentinel, NULL, 0);
+    _exit(ok ? 0 : 1);
+  }
+  int status = 0;
+  return waitpid(test, &status, 0) == test && WIFEXITED(status) &&
+         WEXITSTATUS(status) == 0;
+}
+
+static void test_pidfd_reaper(void) {
+  static const char status[] =
+      "Uid:\t20001\t20001\t20001\t20001\nThreads:\t1\nVmRSS:\t1 kB\n";
+  int fd = private_input(status, sizeof status - 1);
+  if (fd < 0) {
+    CHECK(0, "create a fake submission status for pidfd checks");
+    return;
+  }
+  CHECK(pidfd_open_fault_case(ENOSYS, fd),
+        "pidfd_open ENOSYS never falls back to a numeric PID");
+  CHECK(pidfd_open_fault_case(EPERM, fd),
+        "pidfd_open EPERM never falls back to a numeric PID");
+  CHECK(pidfd_open_fault_case(ESRCH, fd),
+        "pidfd_open ESRCH treats the process as gone");
+  CHECK(reaper_fault_case(ENOSYS, fd), "reaper ENOSYS stops further execution "
+                                       "and readiness without numeric kill");
+  CHECK(reaper_fault_case(EPERM, fd), "reaper EPERM stops further execution "
+                                      "and readiness without numeric kill");
+
+  fake_status_fd = fd;
+  guard_numeric_kill = 1;
+  pidfd_kill_emulated = 1;
+  struct census c;
+  memset(&c, 0, sizeof c);
+  pidfd_kill_calls = 0;
+  numeric_kill_calls = 0;
+  census_entry("/proc", (long)getpid(), 1, &c);
+  CHECK(!c.broken && c.tasks == 1 && pidfd_kill_calls == 1 &&
+            numeric_kill_calls == 0,
+        "a live submission is signalled through its pidfd");
+  const int faults[] = {ENOSYS, EPERM, EIO, ESRCH};
+  for (size_t i = 0; i < sizeof faults / sizeof faults[0]; i++) {
+    memset(&c, 0, sizeof c);
+    pidfd_send_fault = faults[i];
+    pidfd_kill_calls = 0;
+    numeric_kill_calls = 0;
+    census_entry("/proc", (long)getpid(), 1, &c);
+    CHECK(c.broken == (faults[i] != ESRCH) && pidfd_kill_calls == 1 &&
+              numeric_kill_calls == 0,
+          "pidfd signal errors fail closed except for a gone process");
+  }
+  pidfd_send_fault = 0;
+  pidfd_kill_emulated = 0;
+  guard_numeric_kill = 0;
+  fake_status_fd = -1;
+  close(fd);
+}
+
 static void test_budget(void) {
   struct census c;
   memset(&c, 0, sizeof c);
@@ -588,6 +802,7 @@ static void test_walk(void) {
 }
 
 int main(void) {
+  test_pidfd_reaper();
   test_parse();
   test_diagnostics();
   test_private_input();
