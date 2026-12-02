@@ -307,6 +307,85 @@ static void test_budget(void) {
         "an unreadable census is a breach");
 }
 
+static void test_scratch_tree(void) {
+  char base[] = "/tmp/runner-unit-meter-XXXXXX";
+  char outside[] = "/tmp/runner-unit-outside-XXXXXX";
+  char *root = mkdtemp(base);
+  int ext = mkstemp(outside);
+  if (!root || ext < 0) {
+    CHECK(0, "temporary files for scratch accounting");
+    if (ext >= 0) {
+      close(ext);
+      unlink(outside);
+    }
+    return;
+  }
+  CHECK(ftruncate(ext, (off_t)BUDGET_SCRATCH_BYTES + 1) == 0,
+        "outside file is larger than the scratch budget");
+  close(ext);
+  char file[512], linkname[512], symlinkname[512], blocked[512];
+  snprintf(file, sizeof file, "%s/file", root);
+  snprintf(linkname, sizeof linkname, "%s/link", root);
+  snprintf(symlinkname, sizeof symlinkname, "%s/outside", root);
+  snprintf(blocked, sizeof blocked, "%s/blocked", root);
+  write_file(file, "data", 0600);
+  CHECK(link(file, linkname) == 0 && symlink(outside, symlinkname) == 0,
+        "scratch tree has a hard link and an outside symlink");
+  unsigned long long bytes = 0, inodes = 0;
+  int fd = open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  int rc = fd < 0 ? -1 : scratch_tree(fd, 0, &bytes, &inodes);
+  CHECK(rc == 0 && inodes == 3 && bytes >= 8 && bytes <= BUDGET_SCRATCH_BYTES,
+        "scratch counts names without following a symlink outside the run");
+  fd = open(file, O_WRONLY | O_CLOEXEC);
+  CHECK(fd >= 0 && ftruncate(fd, (off_t)BUDGET_SCRATCH_BYTES + 1) == 0,
+        "create an over-budget sparse file in the run");
+  if (fd >= 0)
+    close(fd);
+  bytes = inodes = 0;
+  fd = open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  rc = fd < 0 ? -1 : scratch_tree(fd, 0, &bytes, &inodes);
+  CHECK(rc == 0 && bytes > BUDGET_SCRATCH_BYTES,
+        "scratch accounting stops when a run exceeds its byte budget");
+  unlink(linkname);
+  unlink(file);
+  CHECK(mkdir(blocked, 0000) == 0, "create an unreadable scratch directory");
+  bytes = inodes = 0;
+  fd = open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  rc = fd < 0 ? -1 : scratch_tree(fd, 0, &bytes, &inodes);
+  CHECK(rc != 0, "an unreadable scratch subtree fails closed");
+  chmod(blocked, 0700);
+  remove_tree(root);
+  unlink(outside);
+}
+
+static void test_unlinked_scratch(void) {
+  char base[] = "/tmp/runner-unit-unlinked-XXXXXX";
+  char *root = mkdtemp(base);
+  struct scratch_baseline baseline;
+  if (!root || filesystem_usage(root, &baseline) != 0) {
+    CHECK(0, "measure the backing filesystem before the run");
+    if (root)
+      rmdir(root);
+    return;
+  }
+  char name[512];
+  snprintf(name, sizeof name, "%s/held", root);
+  int fd = open(name, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0600);
+  if (fd < 0) {
+    CHECK(0, "open a scratch file to unlink while held");
+    rmdir(root);
+    return;
+  }
+  CHECK(unlink(name) == 0 && posix_fallocate(fd, 0, 65536) == 0,
+        "allocate an unlinked but open scratch file");
+  unsigned long long bytes = 0, inodes = 0;
+  int rc = scratch_usage(root, &baseline, &bytes, &inodes);
+  CHECK(rc == 0 && bytes >= 65536,
+        "filesystem growth cross-check sees allocated unlinked files");
+  close(fd);
+  rmdir(root);
+}
+
 /* A tree the walk can read: one file, one directory the uid cannot search
  * (pruned, not an error), and with broken set one directory the uid can search
  * but not read, which is a traversal error. */
@@ -356,6 +435,39 @@ static void test_walk(void) {
         "a traversal error blocks the boot gate: the walk prints no completion "
         "marker");
   outcome_free(&o);
+  char run[700], child[800], sibling[700];
+  snprintf(run, sizeof run, "%s/run", clean);
+  chmod(clean, 0700);
+  CHECK(mkdir(run, 0700) == 0, "create the allowed scratch directory");
+  static const char *sub[] = {"home", "tmp", "cache"};
+  for (size_t i = 0; i < sizeof sub / sizeof sub[0]; i++) {
+    snprintf(child, sizeof child, "%s/%s", run, sub[i]);
+    CHECK(mkdir(child, 0700) == 0, "create an allowed scratch subdirectory");
+  }
+  chmod(clean, 0555);
+  char *argv3[] = {(char *)"/bin/sh",
+                   (char *)"-c",
+                   (char *)walk_script,
+                   (char *)"walk",
+                   clean,
+                   run,
+                   NULL};
+  rc = run_child(argv3, envp, run, private_input("", 0), 60000L, 0, &o);
+  CHECK(rc == 0 && contains(o.out.data, "RUN-DIR-OK\n") &&
+            !contains(o.out.data, "WRITABLE ") &&
+            !contains(o.out.data, "OWNED "),
+        "the walk accepts exactly the active writable scratch tree");
+  outcome_free(&o);
+  snprintf(sibling, sizeof sibling, "%s/sibling", clean);
+  chmod(clean, 0700);
+  CHECK(mkdir(sibling, 0777) == 0 && chmod(sibling, 0777) == 0,
+        "create a writable sibling outside the allowed scratch");
+  chmod(clean, 0555);
+  rc = run_child(argv3, envp, run, private_input("", 0), 60000L, 0, &o);
+  CHECK(rc == 0 && contains(o.out.data, "WRITABLE ") &&
+            contains(o.out.data, "RUN-DIR-OK\n"),
+        "the walk reports writable siblings outside the active scratch tree");
+  outcome_free(&o);
   remove_tree(clean);
   remove_tree(broken);
   free(clean);
@@ -371,6 +483,8 @@ int main(void) {
   test_wipe_fails_closed();
   test_census();
   test_budget();
+  test_scratch_tree();
+  test_unlinked_scratch();
   test_walk();
   if (failures) {
     fprintf(stderr, "unit: %d check(s) failed\n", failures);

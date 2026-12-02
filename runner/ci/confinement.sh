@@ -2,8 +2,8 @@
 # Confinement proof (spec section 8.2). Two legs that differ by one variable:
 #   confined: the runner as shipped. Docker's own seccomp and AppArmor profiles
 #             are off, so only extra-deny and no-egress decide what a submission
-#             may do. The scratch mount is a finite, reported tmpfs, as the
-#             platform's in-memory volume is.
+#             may do. CI exercises both a dedicated scratch mount and scratch
+#             on the container root filesystem.
 #   unsafe:   the same container with ALLOW_UNSAFE=true, the negative control.
 # Service layer, both legs: the runtime probe manifest, matched line by line
 # (confined: every line exact and no extra PROBE line; unsafe: the listed lines
@@ -35,11 +35,7 @@ ok() {
 }
 
 # Both legs share one container shape. Only ALLOW_UNSAFE differs.
-run_opts=(
-  --security-opt seccomp=unconfined
-  --security-opt apparmor=unconfined
-  --tmpfs "/scratch:rw,exec,nosuid,size=512m,nr_inodes=65536,mode=0755"
-)
+source "$here/ci/layout.sh"
 
 wait_health() { # wait_health <port> <expected-code>
   local port=$1 want=$2 code=000
@@ -343,5 +339,8 @@ else
   fail_check "unsafe mechanism flood: $(mechanism_answer /tmp/mech-unsafe.txt flood | head -c 300)"
 fi
 
+if [ "$examples" -lt 106 ]; then
+  fail_check "confinement ran $examples examples, fewer than the existing 106"
+fi
 echo "confinement: $examples examples, $failures failures"
 [ "$failures" -eq 0 ] || exit 1

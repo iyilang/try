@@ -15,9 +15,10 @@
  * it by name. The compiler and the program run as uid 20001 under extra-deny
  * and no-egress (seccomp, no_new_privs, proven in-process before exec). Both
  * output streams are captured with caps. One wall clock spans compile and run.
- * While a child runs, a watchdog samples the instance budget (section 3.3) and
- * kills the session when a limit is exceeded. After each child, root kills
- * every uid-20001 task through /proc and confirms that none is left. The
+ * While a child runs, a watchdog samples the instance budget (section 3.3),
+ * including its scratch tree and backing filesystem growth, and kills it when
+ * a limit is exceeded. Sampling is not a hard filesystem quota. After each
+ * child, root kills every uid-20001 task and confirms none is left. The
  * scratch tree is removed by descriptor-relative calls. When a tree cannot be
  * removed the instance exits after it has answered, so Cloud Run replaces it.
  *
@@ -95,10 +96,6 @@
 #define BUDGET_RSS_KIB (2560L * 1024L)
 #define BUDGET_SCRATCH_BYTES (256ULL << 20)
 #define BUDGET_SCRATCH_INODES 8192ULL
-
-/* Boot bounds on /scratch. Without a separate mount whose size and entry count
- * are finite and reported, the budget above cannot be enforced at all. */
-#define BOOT_SCRATCH_MAX_BYTES (1ULL << 30)
 
 enum overrun {
   OVER_NONE = 0,
@@ -400,7 +397,13 @@ static int memory_verdict(const struct census *c, long long file_kib) {
   return OVER_NONE;
 }
 
-static int budget_verdict(const struct census *c);
+struct scratch_baseline {
+  unsigned long long bytes;
+  unsigned long long inodes;
+};
+
+static int budget_verdict(const struct census *c, const char *dir,
+                          const struct scratch_baseline *baseline);
 
 /* Kills every submission task and waits until one full scan finds none. The
  * census is empty only when every entry was read. Anything it could not read,
@@ -408,7 +411,8 @@ static int budget_verdict(const struct census *c);
  * answered, then serve() exits so the instance is replaced. The watchdog's
  * verdict is taken on every pass, so a task that outlives its child is still
  * budgeted, and the first breach is recorded on the outcome. */
-static int reap_submissions(struct outcome *o) {
+static int reap_submissions(struct outcome *o, const char *dir,
+                            const struct scratch_baseline *baseline) {
   if (unsafe_mode)
     return 0;
   long most = 0;
@@ -422,7 +426,7 @@ static int reap_submissions(struct outcome *o) {
     if (c.tasks > most)
       most = c.tasks;
     if (o && o->overrun == OVER_NONE) {
-      int why = budget_verdict(&c);
+      int why = budget_verdict(&c, dir, baseline);
       if (why != OVER_NONE)
         o->overrun = why;
     }
@@ -491,32 +495,145 @@ static const char *overrun_text(int why) {
   }
 }
 
-/* Bytes and entries in use on the scratch mount. The mount holds only the run
- * in progress, so these are that run's own figures. */
-static int scratch_usage(unsigned long long *bytes,
-                         unsigned long long *inodes) {
+/* Used space on the run's backing filesystem. On a shared filesystem this is
+ * only a coarse cross-check: other writers can change the same counters. */
+static int filesystem_usage(const char *dir, struct scratch_baseline *usage) {
   struct statvfs sv;
-  if (statvfs(SCRATCH_ROOT, &sv) != 0)
+  if (statvfs(dir, &sv) != 0)
     return -1;
-  unsigned long long frsize = sv.f_frsize ? sv.f_frsize : sv.f_bsize;
-  *bytes = sv.f_blocks > sv.f_bfree
-               ? (unsigned long long)(sv.f_blocks - sv.f_bfree) * frsize
-               : 0;
-  *inodes = sv.f_files > sv.f_ffree
-                ? (unsigned long long)(sv.f_files - sv.f_ffree)
-                : 0;
+  unsigned long long size = sv.f_frsize ? sv.f_frsize : sv.f_bsize;
+  if (!size || sv.f_bfree > sv.f_blocks || !sv.f_files ||
+      sv.f_ffree > sv.f_files ||
+      (unsigned long long)(sv.f_blocks - sv.f_bfree) > UINT64_MAX / size) {
+    errno = EIO;
+    return -1;
+  }
+  usage->bytes = (unsigned long long)(sv.f_blocks - sv.f_bfree) * size;
+  usage->inodes = (unsigned long long)(sv.f_files - sv.f_ffree);
   return 0;
 }
 
-/* The instance budget for one sample. The scratch mount and /dev/shm are capped
- * in bytes and entries. Every submission task counts against the task and
- * resident budgets, and memory-backed files count as the growth of Shmem since
- * boot. A sample that cannot be read is a breach: an unmeasured child is never
- * allowed to continue. */
-static int budget_verdict(const struct census *c) {
+/* Count one run by descriptor, without following symlinks. Each name counts
+ * as an entry. Hard links count bytes more than once, conservatively. Stop once
+ * a limit is exceeded. An entry that cannot be inspected makes the sample
+ * unreadable, including when a name changes during the walk. fd is consumed. */
+static int scratch_tree(int fd, unsigned int depth, unsigned long long *bytes,
+                        unsigned long long *inodes) {
+  if (depth >= 1024) {
+    close(fd);
+    errno = ELOOP;
+    return -1;
+  }
+  DIR *dir = fdopendir(fd);
+  if (!dir) {
+    int saved = errno;
+    close(fd);
+    errno = saved;
+    return -1;
+  }
+  int result = 0;
+  for (;;) {
+    errno = 0;
+    struct dirent *entry = readdir(dir);
+    if (!entry) {
+      if (errno)
+        result = -1;
+      break;
+    }
+    if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
+      continue;
+    struct stat st;
+    if (fstatat(dirfd(dir), entry->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+      result = -1;
+      break;
+    }
+    if (++*inodes > BUDGET_SCRATCH_INODES)
+      break;
+    unsigned long long blocks =
+        st.st_blocks > 0 ? (unsigned long long)st.st_blocks : 0;
+    unsigned long long amount = blocks > BUDGET_SCRATCH_BYTES / 512
+                                    ? BUDGET_SCRATCH_BYTES + 1
+                                    : blocks * 512;
+    if (S_ISREG(st.st_mode) && st.st_size > 0 &&
+        (unsigned long long)st.st_size > amount)
+      amount = (unsigned long long)st.st_size;
+    if (amount > BUDGET_SCRATCH_BYTES - *bytes) {
+      *bytes = BUDGET_SCRATCH_BYTES + 1;
+      break;
+    }
+    *bytes += amount;
+    if (S_ISDIR(st.st_mode)) {
+      int child = openat(dirfd(dir), entry->d_name,
+                         O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+      if (child < 0) {
+        result = -1;
+        break;
+      }
+      if (scratch_tree(child, depth + 1, bytes, inodes) != 0) {
+        result = -1;
+        break;
+      }
+      if (*bytes > BUDGET_SCRATCH_BYTES || *inodes > BUDGET_SCRATCH_INODES)
+        break;
+    }
+  }
+  int saved = errno;
+  if (closedir(dir) != 0 && result == 0) {
+    saved = errno;
+    result = -1;
+  }
+  errno = saved;
+  return result;
+}
+
+static int scratch_usage(const char *dir,
+                         const struct scratch_baseline *baseline,
+                         unsigned long long *bytes,
+                         unsigned long long *inodes) {
+  /* Compiler temporaries can disappear between readdir and fstatat. Retry the
+   * whole sample only for that race; never accept a partial tree. */
+  int complete = 0;
+  for (int attempt = 0; attempt < 4; attempt++) {
+    int fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+      return -1;
+    *bytes = 0;
+    *inodes = 0;
+    if (scratch_tree(fd, 0, bytes, inodes) == 0) {
+      complete = 1;
+      break;
+    }
+    if (errno != ENOENT)
+      return -1;
+  }
+  if (!complete) {
+    errno = ENOENT;
+    return -1;
+  }
+  struct scratch_baseline now;
+  if (filesystem_usage(dir, &now) != 0)
+    return -1;
+  unsigned long long fs_bytes =
+      now.bytes > baseline->bytes ? now.bytes - baseline->bytes : 0;
+  unsigned long long fs_inodes =
+      now.inodes > baseline->inodes ? now.inodes - baseline->inodes : 0;
+  if (fs_bytes > *bytes)
+    *bytes = fs_bytes;
+  if (fs_inodes > *inodes)
+    *inodes = fs_inodes;
+  return 0;
+}
+
+/* Every task and its memory, the run tree, and backing filesystem growth
+ * count against the instance budgets. An unreadable sample is a breach. */
+static int budget_verdict(const struct census *c, const char *dir,
+                          const struct scratch_baseline *baseline) {
   unsigned long long bytes = 0, inodes = 0;
-  if (scratch_usage(&bytes, &inodes) != 0)
+  if (scratch_usage(dir, baseline, &bytes, &inodes) != 0) {
+    fprintf(stderr, "runner-exec: scratch accounting failed: %s\n",
+            strerror(errno));
     return OVER_UNREADABLE;
+  }
   unsigned long long shm_bytes = 0;
   struct statvfs sv;
   if (statvfs("/dev/shm", &sv) == 0) {
@@ -537,22 +654,23 @@ static int budget_verdict(const struct census *c) {
   int v = memory_verdict(c, grown);
   if (v != OVER_NONE)
     return v;
-  if (bytes + shm_bytes > (unsigned long long)BUDGET_SCRATCH_BYTES)
+  if (shm_bytes > BUDGET_SCRATCH_BYTES ||
+      bytes > BUDGET_SCRATCH_BYTES - shm_bytes)
     return OVER_SCRATCH_BYTES;
   if (inodes > BUDGET_SCRATCH_INODES)
     return OVER_SCRATCH_INODES;
   return OVER_NONE;
 }
 
-/* The watchdog's sample of the whole submission census. It is taken while a
- * child runs, and after the child exits until the census is empty. */
-static int over_budget(void) {
+/* Sampling continues after child exit until the submission census is empty. */
+static int over_budget(const char *dir,
+                       const struct scratch_baseline *baseline) {
   struct census c = scan_census("/proc", 0);
-  return budget_verdict(&c);
+  return budget_verdict(&c, dir, baseline);
 }
 
 /* Runs argv in a new session with stdin_fd, captures both streams with caps,
- * and enforces budget_ms as this child's wall clock. With watch set, the
+ * and enforces budget_ms as this child's wall clock. With a baseline, the
  * instance budget is enforced while the child runs. Every uid-20001 task is
  * killed and reaped before this returns. The call always takes ownership of
  * stdin_fd and closes it. Returns 0 when the child started. Returns -1 with
@@ -560,7 +678,8 @@ static int over_budget(void) {
  * It also returns -1 when a submission task could not be reaped: reap_failed
  * is then set, and serve() exits after it answers. */
 static int run_child(char *const argv[], char *const envp[], const char *cwd,
-                     int stdin_fd, long budget_ms, int watch,
+                     int stdin_fd, long budget_ms,
+                     const struct scratch_baseline *baseline,
                      struct outcome *o) {
   int op[2] = {-1, -1}, ep[2] = {-1, -1}, sp[2] = {-1, -1};
   int rc = -1;
@@ -656,9 +775,9 @@ static int run_child(char *const argv[], char *const envp[], const char *cwd,
       o->timed_out = 1;
       break;
     }
-    if (watch && !unsafe_mode && elapsed >= next_watch) { /* census:grace */
+    if (baseline && !unsafe_mode && elapsed >= next_watch) {
       next_watch = elapsed + WATCH_MS;
-      int why = over_budget();
+      int why = over_budget(cwd, baseline);
       if (why != OVER_NONE) {
         o->overrun = why;
         break;
@@ -703,7 +822,7 @@ static int run_child(char *const argv[], char *const envp[], const char *cwd,
     close(ofd);
   if (efd >= 0)
     close(efd);
-  if (reap_submissions(watch ? o : NULL) != 0)
+  if (reap_submissions(baseline ? o : NULL, cwd, baseline) != 0)
     return -1;
 
   if (WIFEXITED(status))
@@ -1343,6 +1462,8 @@ static int pipeline(const char *dir, const struct request *q, FILE *out,
   char *store_f[32], *store_c[32], *store_b[32], *store_p[32];
   char *const *argv_c;
   struct outcome c, r;
+  struct scratch_baseline baseline;
+  const struct scratch_baseline *limits = watch ? &baseline : NULL;
   struct outcome *final = &c;
   const char *phase = "compile";
   long compile_ms = 0, run_ms = 0;
@@ -1359,6 +1480,8 @@ static int pipeline(const char *dir, const struct request *q, FILE *out,
   snprintf(tmpdir, sizeof tmpdir, "%s/tmp", dir);
   snprintf(cache, sizeof cache, "%s/cache", dir);
   snprintf(prefix, sizeof prefix, "%s/", dir);
+  if (limits && filesystem_usage(dir, &baseline) != 0)
+    goto done;
 
   in = formatting ? private_input(q->source, q->source_len)
                   : private_input(q->stdin_bytes, q->stdin_len);
@@ -1370,7 +1493,7 @@ static int pipeline(const char *dir, const struct request *q, FILE *out,
   int fd_c = in;
   in = -1; /* run_child takes the descriptor and closes it on every path */
   if (run_child(argv_c, make_env(home, tmpdir, cache, 1), dir, fd_c, q->wall_ms,
-                watch, &c) != 0)
+                limits, &c) != 0)
     goto done;
 
   compile_ms = c.ms;
@@ -1389,7 +1512,7 @@ static int pipeline(const char *dir, const struct request *q, FILE *out,
       int fd_r = run_stdin_fd(dir, q);
       if (fd_r < 0 || run_child(confine(prog_inner, store_p),
                                 make_env(home, tmpdir, cache, 0), dir, fd_r,
-                                left, watch, &r) != 0)
+                                left, limits, &r) != 0)
         goto done;
       have_r = 1;
     }
@@ -1489,46 +1612,91 @@ static int execute(const struct request *q, FILE *out) {
   return rc;
 }
 
-/* Bytes of source and the scratch mount's size and entry count: finite, and
- * reported. The mount must be separate from the container's own filesystem. */
-static int scratch_bounded(void) {
-  struct stat root_st, scratch_st;
-  struct statvfs sv;
-  if (stat("/", &root_st) != 0 || stat(SCRATCH_ROOT, &scratch_st) != 0)
+/* Cloud Run may mount these after image construction. Close the runtime
+ * directories through descriptors before any submission can run. An absent
+ * optional path is harmless; an unchangeable or substituted path is not. */
+static int close_runtime_dir(const char *path, int required) {
+  int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0)
+    return !required && errno == ENOENT ? 0 : -1;
+  struct stat st;
+  int rc = fstat(fd, &st);
+  if (rc == 0 && (st.st_uid != 0 || st.st_gid != 0))
+    rc = fchown(fd, 0, 0);
+  if (rc == 0 && (st.st_mode & 07777) != 0755)
+    rc = fchmod(fd, 0755);
+  int saved = errno;
+  close(fd);
+  errno = saved;
+  return rc;
+}
+
+static int prepare_scratch(void) {
+  if (mkdir(SCRATCH_ROOT, 0755) != 0 && errno != EEXIST)
     return -1;
-  if (root_st.st_dev == scratch_st.st_dev)
+  static const char *paths[] = {SCRATCH_ROOT, "/tmp",       "/var/tmp",
+                                "/var/log",   "/run",       "/run/lock",
+                                "/dev/shm",   "/dev/mqueue"};
+  for (size_t i = 0; i < sizeof paths / sizeof paths[0]; i++) {
+    if (close_runtime_dir(paths[i], i == 0) != 0) {
+      fprintf(stderr, "selftest: cannot close %s: %s\n", paths[i],
+              strerror(errno));
+      return -1;
+    }
+  }
+  DIR *dir = opendir(SCRATCH_ROOT);
+  if (!dir)
     return -1;
-  if (statvfs(SCRATCH_ROOT, &sv) != 0)
+  int rc = 0;
+  for (;;) {
+    errno = 0;
+    struct dirent *entry = readdir(dir);
+    if (!entry) {
+      if (errno)
+        rc = -1;
+      break;
+    }
+    if (strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0) {
+      errno = ENOTEMPTY;
+      rc = -1;
+      break;
+    }
+  }
+  int saved = errno;
+  if (closedir(dir) != 0 && rc == 0) {
+    saved = errno;
+    rc = -1;
+  }
+  errno = saved;
+  if (rc != 0)
     return -1;
-  unsigned long long frsize = sv.f_frsize ? sv.f_frsize : sv.f_bsize;
-  unsigned long long total = (unsigned long long)sv.f_blocks * frsize;
-  if (total < BUDGET_SCRATCH_BYTES || total > BOOT_SCRATCH_MAX_BYTES)
-    return -1;
-  if (sv.f_files == 0 || sv.f_ffree > sv.f_files)
-    return -1;
-  return 0;
+  struct scratch_baseline usage;
+  return filesystem_usage(SCRATCH_ROOT, &usage);
 }
 
 static int contains(const char *hay, const char *needle) {
   return strstr(hay, needle) != NULL;
 }
 
-/* Walks the filesystem the submission uid can reach, from the root given as the
- * first argument ("/" at boot). It reports every directory and file the uid can
- * write, outside /proc, /sys and the scratch mount, and prunes a directory the
- * uid cannot search: nothing inside it is reachable. A traversal error (find's
- * status) prints WALK-FAILED and no completion marker, so an incomplete walk
- * never passes. */
+/* Check every reachable directory and file except this run's scratch tree.
+ * A submission-owned path is unsafe even without a write bit: its owner could
+ * chmod it. A failed traversal never emits the completion marker. */
 static const char walk_script[] =
-    "root=\"${1:-/}\"; "
+    "root=\"${1:-/}\"; allowed=\"${2:-}\"; "
     "id -u; "
-    "if [ -w /scratch ]; then echo WRITABLE /scratch; fi; "
-    "out=$(find \"$root\" \\( -path /proc -o -path /sys -o -path /scratch \\) "
-    "-prune -o \\( -type d -writable -print \\) -o "
+    "if [ -n \"$allowed\" ] && [ \"$PWD\" = \"$allowed\" ] && "
+    "[ -w \"$allowed\" ] && [ -w \"$allowed/home\" ] && "
+    "[ -w \"$allowed/tmp\" ] && [ -w \"$allowed/cache\" ]; "
+    "then echo RUN-DIR-OK; fi; "
+    "out=$(find \"$root\" \\( -path /proc -o -path /sys -o -path \"$allowed\" "
+    "\\) "
+    "-prune -o \\( \\( -type d -o -type f \\) -uid 20001 -printf 'OWNED %p\\n' "
+    "\\) -o "
+    "\\( -type d -writable -printf 'WRITABLE %p\\n' \\) -o "
     "\\( -type d ! -executable -prune \\) -o "
-    "\\( -type f -writable -print \\) 2>/dev/null); walkrc=$?; "
-    "if [ -n \"$out\" ]; then printf '%s\\n' \"$out\" | "
-    "sed 's/^/WRITABLE /'; fi; "
+    "\\( -type f -writable -printf 'WRITABLE %p\\n' \\) 2>/dev/null); "
+    "walkrc=$?; "
+    "if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; fi; "
     "grep -E '^(CapEff|NoNewPrivs|Seccomp):' /proc/self/status; "
     "if [ \"$walkrc\" -eq 0 ]; then echo SELFTEST-PROBE-DONE; "
     "else echo \"WALK-FAILED find status $walkrc\"; fi";
@@ -1548,22 +1716,10 @@ static int selftest(void) {
     fprintf(stderr, "selftest: compiler or a confinement helper is missing\n");
     return 1;
   }
-  if (scratch_bounded() != 0) {
-    fprintf(stderr,
-            "selftest: %s is not a separate mount with a finite, reported size "
-            "and entry count\n",
-            SCRATCH_ROOT);
+  if (prepare_scratch() != 0) {
+    fprintf(stderr, "selftest: scratch or runtime mounts are not safe: %s\n",
+            strerror(errno));
     return 1;
-  }
-
-  /* The runtime mounts these writable for every uid. Close them to root. */
-  const char *shared[] = {"/dev/shm", "/dev/mqueue"};
-  for (int i = 0; i < 2; i++) {
-    if (chmod(shared[i], 0755) != 0 && errno != ENOENT) {
-      fprintf(stderr, "selftest: cannot close %s: %s\n", shared[i],
-              strerror(errno));
-      return 1;
-    }
   }
 
   char dir[256];
@@ -1573,8 +1729,13 @@ static int selftest(void) {
       wipe_scratch(dir);
     return 1;
   }
-  char *const probe_inner[] = {(char *)"/bin/sh", (char *)"-c",
-                               (char *)walk_script, NULL};
+  char *const probe_inner[] = {(char *)"/bin/sh",
+                               (char *)"-c",
+                               (char *)walk_script,
+                               (char *)"walk",
+                               (char *)"/",
+                               dir,
+                               NULL};
   char *const probe_env[] = {(char *)"PATH=/usr/bin:/bin",
                              (char *)"LANG=C.UTF-8", NULL};
   char *store[32];
@@ -1583,6 +1744,7 @@ static int selftest(void) {
   shmem_base_kib = read_shmem_kib(&shm_ok);
   if (!shm_ok) {
     fprintf(stderr, "selftest: /proc/meminfo has no readable Shmem figure\n");
+    wipe_scratch(dir);
     return 1;
   }
   int started = run_child(confine(probe_inner, store), probe_env, dir,
@@ -1602,14 +1764,15 @@ static int selftest(void) {
             "boot gate refuses:\n%s\n",
             o.out.data);
   } else if (!contains(o.out.data, "20001\n") ||
-             !contains(o.out.data, "SELFTEST-PROBE-DONE")) {
-    fprintf(stderr, "selftest: the walk did not run as uid 20001:\n%s\n",
+             !contains(o.out.data, "SELFTEST-PROBE-DONE") ||
+             !contains(o.out.data, "RUN-DIR-OK\n")) {
+    fprintf(stderr, "selftest: uid 20001 cannot use exactly its scratch:\n%s\n",
             o.out.data);
-  } else if (contains(o.out.data, "WRITABLE")) {
-    fprintf(
-        stderr,
-        "selftest: uid 20001 can write outside its scratch directory:\n%s\n",
-        o.out.data);
+  } else if (contains(o.out.data, "WRITABLE ") ||
+             contains(o.out.data, "OWNED ")) {
+    fprintf(stderr,
+            "selftest: uid 20001 can change paths outside its scratch:\n%s\n",
+            o.out.data);
   } else if (!contains(o.out.data, "CapEff:\t0000000000000000")) {
     fprintf(stderr, "selftest: submission uid holds capabilities:\n%s\n",
             o.out.data);
@@ -2209,6 +2372,12 @@ static int tree_mode(const char *dir) {
   int too_big = q.source_len > MAX_SOURCE;
   fclose(f);
   if (too_big || make_subdirs(dir) != 0) {
+    request_free(&q);
+    return 2;
+  }
+  int shm_ok = 0;
+  shmem_base_kib = read_shmem_kib(&shm_ok);
+  if (!shm_ok) {
     request_free(&q);
     return 2;
   }
