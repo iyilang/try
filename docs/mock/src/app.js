@@ -11,14 +11,14 @@
   const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
   const first = (s) => s.split(". ")[0].replace(/\.$/, "") + ".";
-  const nokta = D.nokta;
+  const nokta = `<span class="dot" aria-hidden="true"></span>`;
   // Trailing whitespace changes nothing a program prints, so it does not
   // change which recording answers.
   const norm = (s) => (s || "").replace(/[ \t]+$/gm, "").replace(/\s+$/, "");
 
   // ------------------------------------------------------------------ state
   const S = {
-    theme: "system",
+    theme: "dark", // dark by default, as on iyi.dev
     ws: null, // the playground's editor state, kept across routes
     tours: {}, // per step editor state
     passed: {},
@@ -263,55 +263,50 @@
   }
 
   // -------------------------------------------------------------- editor
-  function editorHTML(ed, idp, { caption = "main.iyi", toolbar = "full" } = {}) {
+  // One card, as iyi.dev's playground draws it: the source head, the bar of
+  // actions, then the editor beside its output.
+  const RUN_ICON = `<svg viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M1 0l9 5-9 5z"/></svg>`;
+  function editorHTML(ed, idp, { path = "main.iyi", toolbar = "full", tour = false } = {}) {
     const lines = ed.source.split("\n");
+    const run = (label) => `<button type="button" class="button run" data-act="run" aria-keyshortcuts="Control+Enter Meta+Enter">${RUN_ICON}${label} <span class="chord">Ctrl + Enter</span></button>`;
+    const ghost = (act, label, extra = "") => `<button type="button" class="button button--ghost" data-act="${act}"${extra}>${label}</button>`;
     const tools = toolbar === "full"
-      ? `<button type="button" class="b-run" data-act="run" aria-keyshortcuts="Control+Enter Meta+Enter">Run <kbd>Ctrl Enter</kbd></button>
-         <button type="button" data-act="check">Check</button>
-         <button type="button" data-act="format">Format</button>
-         <button type="button" data-act="explain">Explain</button>
-         <button type="button" data-act="share">Share</button>
-         <button type="button" data-act="input" aria-expanded="${ed.showInput}" aria-controls="${idp}-stdin-wrap">Input</button>`
-      : `<button type="button" class="b-run" data-act="run" aria-keyshortcuts="Control+Enter Meta+Enter">Run and check <kbd>Ctrl Enter</kbd></button>
-         <button type="button" data-act="explain">Explain</button>
-         <button type="button" data-act="reset">Start over</button>
-         <button type="button" data-act="solution">Show a solution</button>`;
+      ? run("Run") + ghost("check", "Check") + ghost("format", "Format") + ghost("explain", "Explain") + ghost("share", "Share") +
+        ghost("input", "Input", ` aria-expanded="${ed.showInput}" aria-controls="${idp}-stdin-wrap"`)
+      : run("Run and check") + ghost("explain", "Explain") + ghost("reset", "Start over") + ghost("solution", "Show a solution");
     return `
-    <div class="sheet ed-sheet" data-ed="${idp}">
-      <div class="ed-head">
-        <span class="file" id="${idp}-cap">${esc(caption)}</span>
-        <span class="state" data-slot="state">${esc(stateWord(ed))}</span>
-        <span class="ver">iyi ${esc(D.version)}</span>
-        <a class="server" href="#/about">Runs on our server, in a sandbox</a>
+    <div class="pg-card ed-sheet" data-ed="${idp}">
+      <div class="source-head">
+        <span class="path"><span id="${idp}-cap">${esc(path)}</span> · iyi ${esc(D.version)} · <span class="state" data-slot="state">${esc(stateWord(ed))}</span></span>
+        <a href="#/about">runs on our server, in a sandbox</a>
       </div>
-      <div class="toolbar" role="toolbar" aria-label="Program" aria-controls="${idp}-ta">${tools}</div>
-      <div class="ed-scroll">
-        <div class="ed" style="--lines:${lines.length}">
-          <div class="gutter" aria-hidden="true" data-slot="gutter"></div>
-          <div class="ed-body">
-            <pre class="ed-hl" aria-hidden="true" data-slot="hl"></pre>
-            <pre class="ed-marks" aria-hidden="true" data-slot="marks"></pre>
-            <textarea id="${idp}-ta" class="ed-ta" aria-labelledby="${idp}-cap" aria-describedby="${idp}-keys" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" aria-keyshortcuts="Control+Enter Meta+Enter Control+BracketRight Control+BracketLeft Escape"></textarea>
+      <div class="bar"><div class="bar-actions toolbar" role="toolbar" aria-label="Program" aria-controls="${idp}-ta">${tools}</div></div>
+      <div class="panes">
+        <div class="pane-listing">
+          <div class="ed-scroll">
+            <div class="ed" style="--lines:${lines.length}">
+              <div class="gutter" aria-hidden="true" data-slot="gutter"></div>
+              <div class="ed-body">
+                <pre class="ed-hl" aria-hidden="true" data-slot="hl"></pre>
+                <pre class="ed-marks" aria-hidden="true" data-slot="marks"></pre>
+                <textarea id="${idp}-ta" class="ed-ta" aria-labelledby="${idp}-cap" aria-describedby="${idp}-keys" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" aria-keyshortcuts="Control+Enter Meta+Enter Control+BracketRight Control+BracketLeft Escape"></textarea>
+              </div>
+            </div>
           </div>
+          ${toolbar === "full" ? `<div class="stdin-wrap" id="${idp}-stdin-wrap" ${ed.showInput ? "" : "hidden"}>
+            <label for="${idp}-stdin">input, read by STDIN.gets</label>
+            <textarea id="${idp}-stdin" class="stdin" rows="3" spellcheck="false" wrap="off">${esc(ed.stdin)}</textarea>
+          </div>` : ""}
         </div>
+        <section class="pane-output out" aria-labelledby="${idp}-out-h" data-out="${idp}">
+          <div class="out-head"><h2 id="${idp}-out-h">output</h2><p class="status" role="status" aria-live="polite" data-slot="status"></p></div>
+          <div class="out-body" data-slot="body"></div>
+          ${tour ? `<div data-slot="check"></div>` : ""}
+          <div data-slot="explain"></div>
+        </section>
       </div>
-      <p class="keys" id="${idp}-keys">Ctrl or Cmd with Enter runs. Ctrl ] indents, Ctrl [ outdents. Tab leaves the editor; Escape goes to the buttons. <button type="button" class="linkish" data-act="keymap">All keys</button></p>
-      ${toolbar === "full" ? `<div class="stdin-wrap" id="${idp}-stdin-wrap" ${ed.showInput ? "" : "hidden"}>
-        <label for="${idp}-stdin">Input, read by STDIN.gets</label>
-        <textarea id="${idp}-stdin" class="stdin" rows="3" spellcheck="false" wrap="off">${esc(ed.stdin)}</textarea>
-      </div>` : ""}
-    </div>`;
-  }
-
-  function outputHTML(ed, idp, { tour = null } = {}) {
-    return `
-    <section class="sheet out" aria-labelledby="${idp}-out-h" data-out="${idp}">
-      <h2 id="${idp}-out-h">Output</h2>
-      <p class="status" role="status" aria-live="polite" data-slot="status"></p>
-      <div data-slot="body"></div>
-      ${tour ? `<div data-slot="check"></div>` : ""}
-      <div data-slot="explain"></div>
-    </section>`;
+    </div>
+    <p class="small keys" id="${idp}-keys">Ctrl or Cmd with Enter runs. Ctrl ] indents, Ctrl [ outdents. Tab leaves the editor; Escape goes to the buttons. <button type="button" class="linkish" data-act="keymap">All keys</button></p>`;
   }
 
   function streamHTML(label, text, truncated, idp, which) {
@@ -350,6 +345,7 @@
     const res = ed.result;
     if (!res) {
       if (ed.origin === "shared") return `<p class="quiet">Loaded from a shared link. Nothing has run: read it, then press Run.</p>`;
+      if (ed.origin === "recorded") return `<p class="quiet">Not run yet. Press Run, or Ctrl Enter in the editor.</p>`;
       return `<p class="quiet">Edited since the last run. Press Run, or Ctrl Enter in the editor.</p>`;
     }
     if (res.kind === "notrecorded") {
@@ -497,7 +493,7 @@
       const a = d.column - 1, b = Math.min(l.length, a + size);
       return esc(l.slice(0, a)) + `<span class="mk">${esc(l.slice(a, b) || " ")}</span>` + esc(l.slice(b));
     }).join("\n") + "\n";
-    gutter.innerHTML = lines.map((_, i) => byLine[i + 1] ? `<span class="g-err">${nokta}<span class="vh">error on line </span>${i + 1}</span>` : `<span>${i + 1}</span>`).join("");
+    gutter.innerHTML = lines.map((_, i) => byLine[i + 1] ? `<span class="g-err">${nokta}<span class="visually-hidden">error on line </span>${i + 1}</span>` : `<span>${i + 1}</span>`).join("");
     const longest = lines.reduce((m, l) => Math.max(m, l.length), 0);
     $(".ed", root).style.setProperty("--lines", lines.length);
     $(".ed", root).style.setProperty("--cols", longest + 2);
@@ -521,7 +517,7 @@
     ta.addEventListener("keydown", (e) => {
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key === "Enter") { e.preventDefault(); opts.run(); return; }
-      if (e.key === "Escape") { e.preventDefault(); $(".toolbar button", root).focus(); return; }
+      if (e.key === "Escape") { e.preventDefault(); $(".bar button", root).focus(); return; }
       if (e.ctrlKey && (e.key === "]" || e.key === "[")) { e.preventDefault(); indent(ta, e.key === "]"); return; }
       if (e.key === "Enter" && !mod && !e.shiftKey && !e.altKey) {
         e.preventDefault();
@@ -610,7 +606,7 @@
       : `<p>The program lives in the link itself, after the #. It never reaches our server, and opening the link loads the code without running it.</p>
          <label for="share-url">Link, ${url.length.toLocaleString("en")} characters</label>
          <textarea id="share-url" class="copy-src" readonly rows="4">${esc(url)}</textarea>
-         <p class="dlg-actions"><button type="button" data-copy="#share-url">Copy the link</button> <a href="${esc(frag)}" data-close>Open it here</a></p>`;
+         <p class="dlg-actions"><button type="button" class="button" data-copy="#share-url">Copy the link</button> <a class="button button--ghost" href="${esc(frag)}" data-close>Open it here</a></p>`;
     openDialog("share");
   }
 
@@ -655,18 +651,19 @@
   });
 
   // --------------------------------------------------------------- theme
+  // iyi.dev's switch: dark unless <html> says data-theme="light". The real
+  // site remembers the choice; the mock keeps it for this visit.
   function cycleTheme() {
-    S.theme = S.theme === "system" ? "light" : S.theme === "light" ? "dark" : "system";
+    S.theme = S.theme === "dark" ? "light" : "dark";
     applyTheme();
   }
   function applyTheme() {
     const el = document.documentElement;
-    if (S.theme === "system") el.removeAttribute("data-theme"); else el.dataset.theme = S.theme;
-    for (const b of $$("[data-act=theme]")) b.textContent = `Theme: ${S.theme}`;
+    if (S.theme === "light") el.dataset.theme = "light"; else el.removeAttribute("data-theme");
   }
   function paintNav() {
     $("[data-act=nav]").setAttribute("aria-expanded", String(S.navOpen));
-    $("#site-nav").dataset.open = String(S.navOpen);
+    $(".masthead").dataset.open = String(S.navOpen);
   }
 
   // --------------------------------------------------------- curl & twins
@@ -727,33 +724,40 @@
   }
 
   // --------------------------------------------------------------- views
-  const plate = (name, cls = "") => `<div class="plate ${cls}" aria-hidden="true"><img alt="" class="pl-light" src="${D.plates[name].light}"><img alt="" class="pl-dark" src="${D.plates[name].dark}"></div>`;
+  // Layouts follow iyi.dev's playground: a page hero with the eyebrow and the
+  // mascot, the program list beside the bench, cards and consoles on the bench.
   const twinLink = (p) => `<p class="twin-link"><a href="#${p === "/" ? "/index" : p}.md">This page as Markdown</a>, as <code>${esc(p === "/" ? "/index.md" : p + ".md")}</code> or <code>Accept: text/markdown</code> answers it.</p>`;
+  const eyebrow = (label) => `<p class="eyebrow"><img src="${D.img.mascot80}" alt="" width="20" height="19">${esc(label)}</p>`;
+  function hero(label, title, lede, { mascot = false, actions = "" } = {}) {
+    return `<header class="page-hero"><div class="copytext">${eyebrow(label)}<h1>${title}</h1>${lede ? `<p class="lede">${lede}</p>` : ""}${actions ? `<div class="hero-actions">${actions}</div>` : ""}</div>
+      ${mascot ? `<img class="hero-mascot" src="${D.img.mascot}" alt="The iyi mascot: a smiling red heart with yellow gloves, waving" width="210" height="198">` : ""}</header>`;
+  }
+  const pad2 = (n) => String(n).padStart(2, "0");
+  function consoleHTML(id, caption, body, { note = "", copy = true } = {}) {
+    return `<div class="console"><div class="console-chrome"><span>${caption}</span>${copy ? `<button type="button" class="copy" data-copy="#${id}">Copy<span class="visually-hidden">: ${caption}</span></button>` : ""}</div>
+      <pre tabindex="0" id="${id}">${esc(body)}</pre>${note ? `<p class="console-note">${note}</p>` : ""}</div>`;
+  }
+  function exampleSide(currentSlug, mode) {
+    return `<nav class="pg-side" aria-label="Examples">` + D.groups.map((g) => `<div><b>${g.title}</b><ul>` + D.examples.filter((e) => e.group === g.id).map((e) => mode === "load"
+      ? `<li><button type="button" data-act="load" data-ex="${e.slug}" aria-current="${currentSlug === e.slug ? "true" : "false"}">${esc(e.slug)}</button></li>`
+      : `<li><a href="#/examples/${e.slug}" aria-current="${currentSlug === e.slug ? "page" : "false"}">${esc(e.slug)}</a></li>`).join("") + `</ul></div>`).join("") +
+      `<div><b>New to iyi?</b><ul><li><a href="#/tour/${D.tour[0].path}">start the tour</a></li></ul></div></nav>`;
+  }
 
   function viewPlayground() {
     if (!S.ws) S.ws = newEditor("ex/hello");
     const ed = S.ws;
     const cur = exByProgram[ed.programId];
-    const rail = D.groups.map((g) => `<h3>${g.title}</h3><p class="g-line">${g.line}</p><ul>` + D.examples.filter((e) => e.group === g.id).map((e) =>
-      `<li><button type="button" class="ex-pick" data-act="load" data-ex="${e.slug}" aria-current="${cur && cur.slug === e.slug && ed.origin !== "shared" ? "true" : "false"}">${nokta}<span class="ex-t">${esc(e.title)}</span><span class="ex-l">${esc(e.line)}</span></button></li>`).join("") + `</ul>`).join("");
-    return `${plate("model", "model-line")}<div class="ws" data-idp="ws">
-      <h1 class="vh">Playground</h1>
-      <aside class="rail" aria-labelledby="rail-h">
-        <h2 id="rail-h">Examples</h2>
-        ${rail}
-        <p class="rail-more"><a href="#/examples">Every example, with its output</a></p>
-        <div class="rail-tour"><h2>New to iyi?</h2><p>Nine short steps, each with a goal the output has to meet.</p><p><a href="#/tour/${D.tour[0].path}">Start the tour</a></p></div>
-        ${plate("rail", "rail-plate")}
-      </aside>
-      <div class="ws-main">${editorHTML(ed, "ws")}
-        <section class="sheet agent-mini" aria-labelledby="ws-agent-h">
-          <h2 id="ws-agent-h">The same run, without a browser</h2>
-          <p>Agents and scripts get everything this page does. This is the request for the program in the editor, kept in step as you type.</p>
-          <pre tabindex="0" class="curl" id="ws-curl"></pre>
-          <p class="dlg-actions"><button type="button" data-copy="#ws-curl">Copy the request</button> <a href="#/api">Everything for agents</a></p>
+    return `${hero("Playground", "Write iyi. Run it on our server.", "Type a program, press Run, and the compiler builds it and runs it in a sandbox. Nothing runs until you press Run, and every example below has its output recorded.", { mascot: true })}
+    <div class="pg ws" data-idp="ws">
+      ${exampleSide(cur && ed.origin !== "shared" ? cur.slug : null, "load")}
+      <div class="bench">
+        ${editorHTML(ed, "ws", { path: cur && ed.origin === "recorded" ? `programs/${cur.slug}.iyi` : "main.iyi" })}
+        <section aria-labelledby="ws-agent-h">
+          <h2 id="ws-agent-h" class="visually-hidden">The same run, without a browser</h2>
+          ${consoleHTML("ws-curl", "sh · the same run, without a browser", "", { note: `Agents and scripts get everything this page does, with no key and no CAPTCHA. <a href="#/api">Everything for agents</a>` })}
         </section>
       </div>
-      <div class="ws-side">${outputHTML(ed, "ws")}</div>
     </div>`;
   }
   function mountPlayground() {
@@ -768,67 +772,73 @@
           S.ws = newEditor(ex.program);
           render();
           $(".ws .ed-ta").focus();
-          $(".ws [data-slot=status]").textContent = `Loaded ${ex.title}. The output shown is recorded; press Run to run it.`;
+          $(".ws [data-slot=status]").textContent = `Loaded ${ex.slug}. The output shown is recorded; press Run to run it.`;
         },
       },
     });
   }
 
+  function firstLine(r) {
+    const lines = ((r.phase === "run" ? r.stdout : r.stderr) || "").split("\n");
+    return (r.phase === "run" ? lines.find((l) => l.trim()) : lines.find((l) => l.startsWith("Error:"))) || "";
+  }
   function viewExamples() {
-    return `${plate("examples", "band")}<article class="page">
-      <header class="page-h"><h1>Examples</h1><p class="lede">Programs to change and run again, mistakes to read, and limits to meet on purpose. Every output here was recorded by running the program with ${esc(D.compiler)}.</p></header>
-      ${D.groups.map((g) => `<section class="ex-group" aria-labelledby="g-${g.id}"><h2 id="g-${g.id}">${g.title}</h2><p class="g-line">${g.line}</p>
-        <table class="ex-table"><thead><tr><th scope="col">Example</th><th scope="col">What it shows</th><th scope="col">First line of output</th><th scope="col"><span class="vh">Open</span></th></tr></thead><tbody>
-        ${D.examples.filter((e) => e.group === g.id).map((e) => { const r = R[e.program]; const lines = ((r.phase === "run" ? r.stdout : r.stderr) || "").split("\n"); const line1 = (r.phase === "run" ? lines.find((l) => l.trim()) : lines.find((l) => l.startsWith("Error:"))) || "";
-          return `<tr><th scope="row"><a href="#/examples/${e.slug}">${esc(e.title)}</a></th><td>${esc(e.line)}</td><td><code class="first">${esc(line1)}</code></td><td><a href="#/" data-open="${e.slug}">Open in the playground<span class="vh">: ${esc(e.title)}</span></a></td></tr>`; }).join("")}
-        </tbody></table></section>`).join("")}
+    let n = 0;
+    return `${hero("Playground", "Examples", `Programs to change and run again, mistakes to read, and limits to meet on purpose. Every output here was recorded by running the program with ${esc(D.compiler)}.`)}
+    <div class="page">
+      ${D.groups.map((g, gi) => `<section class="sec" aria-labelledby="g-${g.id}"><div class="sec__head"><span class="num">${pad2(gi + 1)}</span><h2 id="g-${g.id}">${g.title}</h2><p>${g.line}</p></div>
+        <ul class="items">${D.examples.filter((e) => e.group === g.id).map((e) => { n++; return `<li${n === 1 ? ` class="lead"` : ""}><span class="num">${n}</span><a class="name" href="#/examples/${e.slug}">${esc(e.slug)}</a><p class="desc">${esc(e.line)}</p><p class="first"><span class="visually-hidden">First line of output: </span>${esc(firstLine(R[e.program]))}</p><a class="open" href="#/" data-open="${e.slug}">Open in the workspace<span class="visually-hidden">: ${esc(e.title)}</span></a></li>`; }).join("")}</ul></section>`).join("")}
       ${twinLink("/examples")}
-    </article>`;
+    </div>`;
   }
   function viewExample(slug) {
     const e = exBySlug[slug]; if (!e) return viewNotFound();
     const r = R[e.program];
-    return `<article class="page">
-      <p class="crumb"><a href="#/examples">Examples</a></p>
-      <header class="page-h"><h1>${esc(e.title)}</h1><p class="lede">${esc(e.line)}${e.from ? ` From <code>${esc(e.from)}</code> in the iyi ${esc(D.version)} release, Apache-2.0.` : ""}</p></header>
-      <div class="two">
-        <section aria-labelledby="src-h"><h2 id="src-h">Program</h2><pre class="code" tabindex="0"><code>${lex(r.source)}</code></pre>
-          ${r.stdin ? `<h3>Input</h3><pre tabindex="0">${esc(r.stdin)}</pre>` : ""}
-          <p><a class="b-link" href="#/" data-open="${e.slug}">Open in the playground</a></p></section>
-        <section aria-labelledby="rec-h"><h2 id="rec-h">Recorded output</h2><p class="prov">Recorded with ${esc(D.compiler)}. Phase ${esc(r.phase)}, exit ${r.exit_code == null ? "none" : r.exit_code}${r.timed_out ? ", timed out" : ""}${r.stdout_truncated ? ", output truncated" : ""}.</p>
-          <pre tabindex="0" class="rec">${esc((r.phase === "run" ? r.stdout : r.stderr).slice(0, 4000))}${(r.stdout.length > 4000) ? `<span class="cut">\n[${(r.stdout.length - 4000).toLocaleString("en")} more bytes on the page]</span>` : ""}</pre>
-          ${r.diagnostics ? diagList(r, "exd").replace(/<button[^>]*class="loc"[^>]*>([^<]*)<\/button>/g, "<code>$1</code>") : ""}</section>
+    const idx = D.examples.indexOf(e);
+    const out = (r.phase === "run" ? r.stdout : r.stderr);
+    return `<div class="pg">
+      ${exampleSide(slug, "link")}
+      <div class="bench">
+        <div class="pg-title"><p class="small"><a href="#/examples">Playground · Examples</a> · ${idx + 1} of ${D.examples.length}</p><h1>${esc(slug)}</h1><p class="lede">${esc(e.line)}${e.from ? ` From <code>${esc(e.from)}</code> in the iyi ${esc(D.version)} release, Apache-2.0.` : ""}</p></div>
+        <div class="pg-card">
+          <div class="source-head"><span class="path">programs/${esc(slug)}.iyi · recorded with iyi ${esc(D.version)}</span><button type="button" class="copy" data-copy="#ex-src">Copy</button></div>
+          <div class="panes">
+            <div class="pane-listing"><pre class="ed-static" tabindex="0" id="ex-src" aria-label="The program"><code>${lex(r.source)}</code></pre>
+              ${r.stdin ? `<div class="stdin-wrap"><span class="micro">input</span><pre tabindex="0">${esc(r.stdin)}</pre></div>` : ""}</div>
+            <section class="pane-output" aria-labelledby="rec-h"><div class="out-head"><h2 id="rec-h">recorded output</h2><p class="status">${r.phase === "run" ? `exit ${r.exit_code == null ? "none" : r.exit_code}${r.timed_out ? ", timed out" : ""}${r.stdout_truncated ? ", truncated" : ""}` : "did not compile"}</p></div>
+              <div class="out-body"><pre tabindex="0" class="rec">${esc(out.slice(0, 4000))}${out.length > 4000 ? `<span class="cut">\n[${(out.length - 4000).toLocaleString("en")} more bytes on the page]</span>` : ""}</pre>
+              ${r.diagnostics ? diagList(r, "exd").replace(/<button[^>]*class="loc"[^>]*>([^<]*)<\/button>/g, "<code>$1</code>") : ""}</div></section>
+          </div>
+        </div>
+        <p class="hero-actions"><a class="button" href="#/" data-open="${e.slug}">Open in the workspace →</a></p>
+        ${twinLink("/examples/" + slug)}
       </div>
-      ${twinLink("/examples/" + slug)}
-    </article>`;
+    </div>`;
   }
 
   function viewTour() {
-    return `${plate("tour", "band")}<article class="page">
-      <header class="page-h"><h1>Tour</h1><p class="lede">Nine short steps. Each one hands you a program and a goal, and passes when the program's output matches the goal exactly. The check looks only at what the program prints, never at how you wrote it.</p></header>
-      <ol class="steps">${D.tour.map((t) => `<li><span class="s-n" aria-hidden="true">${t.n}</span><a class="s-t" href="#/tour/${t.path}"><span class="vh">Step ${t.n}: </span>${esc(t.title)}</a><span class="s-p">${esc(first(t.prompt))}</span><span class="s-state">${S.passed[t.path] ? `${nokta} Passed` : "Not started"}</span></li>`).join("")}</ol>
-      <p class="note">Progress is kept for this visit only in the mock. The real site keeps it in this browser's storage and sends nothing.</p>
+    return `${hero("Playground", `A tour of iyi, in ${D.tour.length} short steps.`, "Each step hands you a program and a goal, and passes when the program's output matches the goal exactly. The check looks only at what the program prints, never at how you wrote it.", { actions: `<a class="button" href="#/tour/${D.tour[0].path}">Start with ${esc(D.tour[0].slug)} →</a>` })}
+    <div class="page">
+      <section class="sec" aria-labelledby="tour-h"><div class="sec__head"><span class="num">01</span><h2 id="tour-h">The steps</h2><p>Progress is kept for this visit only in the mock. The real site keeps it in this browser's storage and sends nothing.</p></div>
+        <ol class="items">${D.tour.map((t, i) => `<li${i === 0 ? ` class="lead"` : ""}><span class="num">${t.n}</span><a class="name" href="#/tour/${t.path}"><span class="visually-hidden">Step ${t.n}: </span>${esc(t.slug)}</a><p class="desc">${esc(first(t.prompt))}</p>${S.passed[t.path] ? `<p class="state">passed</p>` : ""}</li>`).join("")}</ol></section>
       ${twinLink("/tour")}
-    </article>`;
+    </div>`;
   }
   function viewStep(path) {
     const i = D.tour.findIndex((t) => t.path === path); if (i < 0) return viewNotFound();
     const st = D.tour[i];
     if (!S.tours[path]) { S.tours[path] = newEditor(st.start); S.tours[path].result = null; S.tours[path].origin = "recorded"; }
     const ed = S.tours[path];
-    return `<div class="step" data-idp="t${st.n}">
-      <section class="step-text sheet" aria-labelledby="step-h">
-        <p class="crumb"><a href="#/tour">Tour</a>, step ${st.n} of ${D.tour.length}</p>
-        <h1 id="step-h">${esc(st.title)}</h1>
-        <p>${esc(st.prompt)}</p>
-        <div class="goal"><h2>Goal</h2><p>The program prints exactly:</p><pre tabindex="0">${esc(st.goal)}</pre></div>
-        <p class="aside">${esc(st.aside)}</p>
-        <p class="chapter">The chapter that explains it: <a href="${D.guides}/${st.chapter}">${esc(D.chapters[st.chapter])}</a></p>
-        <nav class="step-nav" aria-label="Steps">${i > 0 ? `<a href="#/tour/${D.tour[i - 1].path}">Previous: ${esc(D.tour[i - 1].title)}</a>` : `<a href="#/tour">All steps</a>`}${i < D.tour.length - 1 ? `<a href="#/tour/${D.tour[i + 1].path}">Next: ${esc(D.tour[i + 1].title)}</a>` : ""}</nav>
+    return `<div class="pg step" data-idp="t${st.n}">
+      <nav class="pg-side" aria-label="Tour steps"><div><b>Tour</b><ul>${D.tour.map((t) => `<li><a href="#/tour/${t.path}" aria-current="${t.path === path ? "page" : "false"}">${esc(t.slug)}</a></li>`).join("")}</ul></div></nav>
+      <div class="bench">
+        <div class="pg-title"><p class="small"><a href="#/tour">Playground · Tour</a> · ${st.n} of ${D.tour.length}</p><h1>${esc(st.slug)}</h1><p class="lede">${esc(st.prompt)}</p></div>
+        <div class="goal"><p class="label">goal: the program prints exactly</p><pre tabindex="0">${esc(st.goal)}</pre></div>
+        ${editorHTML(ed, "t" + st.n, { path: `tour/${pad2(st.n)}-${st.slug}.iyi`, toolbar: "tour", tour: true })}
+        <p class="aside">${esc(st.aside)} The chapter that explains it: <a href="${D.guides}/${st.chapter}">${esc(D.chapters[st.chapter])}</a>.</p>
+        <nav class="pager" aria-label="Steps">${i > 0 ? `<a class="button button--ghost" href="#/tour/${D.tour[i - 1].path}">← ${esc(D.tour[i - 1].slug)}</a>` : `<a class="button button--ghost" href="#/tour">← All steps</a>`}${i < D.tour.length - 1 ? `<a class="button button--ghost" href="#/tour/${D.tour[i + 1].path}">${esc(D.tour[i + 1].slug)} →</a>` : ""}</nav>
         ${twinLink("/tour/" + path)}
-      </section>
-      <div class="step-ed">${editorHTML(ed, "t" + st.n, { toolbar: "tour" })}</div>
-      <div class="step-out">${outputHTML(ed, "t" + st.n, { tour: true })}</div>
+      </div>
     </div>`;
   }
   function mountStep(path) {
@@ -853,91 +863,85 @@
     const mcpList = `curl -s ${D.base}/mcp \\\n  -H 'Content-Type: application/json' \\\n  -H 'Mcp-Method: tools/list' \\\n  -d '${jsonStr({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } } })}'`;
     const mcpCall = `curl -s ${D.base}/mcp \\\n  -H 'Content-Type: application/json' \\\n  -H 'Mcp-Method: tools/call' \\\n  -H 'Mcp-Name: run_snippet' \\\n  -d '${jsonStr({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "run_snippet", arguments: { source: "puts 6 * 7" }, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } } })}'`;
     const blocks = [
-      ["run", "Run a program", curlFor({ source: R["ex/hello"].source })],
-      ["check", "Check it without running", `curl -s ${D.base}/api/v1/check \\\n  -H 'Content-Type: application/json' \\\n  -d ${shq(jsonStr({ source: R["err/typo"].source }))}`],
-      ["explain", "Explain what is wrong", `curl -s ${D.base}/api/v1/explain \\\n  -H 'Content-Type: application/json' \\\n  -d ${shq(jsonStr({ source: R["err/unsafe"].source }))}`],
-      ["limits", "Ask what your limits are", `curl -s ${D.base}/api/v1/limits`],
-      ["twin", "Read any page as Markdown", `curl -s -H 'Accept: text/markdown' ${D.base}/tour`],
+      ["run", "sh · run a program", curlFor({ source: R["ex/hello"].source })],
+      ["check", "sh · check it without running", `curl -s ${D.base}/api/v1/check \\\n  -H 'Content-Type: application/json' \\\n  -d ${shq(jsonStr({ source: R["err/typo"].source }))}`],
+      ["explain", "sh · explain what is wrong", `curl -s ${D.base}/api/v1/explain \\\n  -H 'Content-Type: application/json' \\\n  -d ${shq(jsonStr({ source: R["err/unsafe"].source }))}`],
+      ["limits", "sh · ask what your limits are", `curl -s ${D.base}/api/v1/limits`],
+      ["twin", "sh · read any page as Markdown", `curl -s -H 'Accept: text/markdown' ${D.base}/tour`],
     ];
-    return `${plate("agents", "band")}<article class="page agents">
-      <header class="page-h"><h1>For agents</h1><p class="lede">Everything a person does here, an agent does with <code>curl</code> or an MCP client: no browser, no CAPTCHA, no account, no key. The limits are the same for both, and every refusal says why in JSON.</p></header>
-      <div class="two wide-left">
-        <div>
-          <section aria-labelledby="a-run"><h2 id="a-run">Run code</h2>
-            ${blocks.map(([k, t, c]) => `<h3>${t}</h3><pre class="curl" tabindex="0" id="c-${k}">${esc(c)}</pre><p class="dlg-actions"><button type="button" data-copy="#c-${k}">Copy<span class="vh">: ${t}</span></button></p>`).join("")}
-            <h3>What a run answers</h3><p>Keys always in this order, <code>null</code> when they do not apply. This one is the Merhaba example, recorded.</p>
-            <pre class="json" tabindex="0">${esc(JSON.stringify(hello, null, 2))}</pre>
-          </section>
-          <section aria-labelledby="a-err"><h2 id="a-err">When it says no</h2>
-            <p>Every error is an RFC 9457 problem, <code>application/problem+json</code>. Every <code>type</code> is a page, and every page has a Markdown twin. A 429 or 503 carries <code>Retry-After</code>.</p>
-            <pre class="json" tabindex="0">${esc(JSON.stringify({ type: `${D.base}/problems/rate-limited`, title: "Too many runs from you", status: 429, detail: "Your ten runs in hand are used up. One comes back every 6 seconds.", retry_after: 4 }, null, 2))}</pre>
-            <p><a href="#/problems">All ${D.problems.length} problems</a></p>
-          </section>
-          <section aria-labelledby="a-mcp"><h2 id="a-mcp">MCP</h2>
-            <p><code>POST ${D.base}/mcp</code>, streamable HTTP, JSON answers, protocol revision 2026-07-28. Clients on 2025-11-25 and 2025-06-18 are answered too. Same limits as the API, same buckets.</p>
-            <table class="tools"><thead><tr><th scope="col">Tool</th><th scope="col">Takes</th><th scope="col">Answers</th><th scope="col">Note</th></tr></thead><tbody>
-            ${D.mcpTools.map((t) => `<tr><th scope="row"><code>${t.name}</code></th><td><code>${esc(t.input)}</code></td><td>${esc(t.output)}</td><td>${esc(t.note)}</td></tr>`).join("")}</tbody></table>
-            <h3>List the tools</h3><pre class="curl" tabindex="0" id="c-mcp1">${esc(mcpList)}</pre><p class="dlg-actions"><button type="button" data-copy="#c-mcp1">Copy<span class="vh">: list the tools</span></button></p>
-            <h3>Run a snippet</h3><pre class="curl" tabindex="0" id="c-mcp2">${esc(mcpCall)}</pre><p class="dlg-actions"><button type="button" data-copy="#c-mcp2">Copy<span class="vh">: run a snippet</span></button></p>
-          </section>
-        </div>
-        <div>
-          <section aria-labelledby="a-ep"><h2 id="a-ep">Endpoints</h2>
-            <ul class="endpoints">${D.api.map(([m, p, w]) => `<li><code class="m m-${m.toLowerCase()}">${m}</code> <code>${esc(p)}</code><span>${esc(w)}</span></li>`).join("")}</ul>
-            <p>Only <code>application/json</code> is accepted. Every answer carries <code>RateLimit-Limit</code>, <code>RateLimit-Remaining</code> and <code>RateLimit-Reset</code>. The whole surface is in <code>/openapi.json</code>, OpenAPI 3.1.</p>
-          </section>
-          <section aria-labelledby="a-twin"><h2 id="a-twin">Every page in Markdown</h2>
-            <p>Add <code>.md</code> to any path, or send <code>Accept: text/markdown</code>. The two answers are the same bytes. A page that only makes sense in a browser, like the editor, documents the API call instead.</p>
-            <p><a href="#/api.md">This page's twin</a>. <a href="#/index.md">The playground's twin</a>.</p>
-          </section>
-          <section aria-labelledby="a-llms"><h2 id="a-llms">llms.txt</h2>
-            <p>Where to start, for a model. Also <code>/llms-full.txt</code>, <code>/sitemap.xml</code> and <code>/robots.txt</code>.</p>
-            <pre class="llms" tabindex="0" id="c-llms">${esc(D.llmsTxt)}</pre><p class="dlg-actions"><button type="button" data-copy="#c-llms">Copy llms.txt</button></p>
-          </section>
-        </div>
+    return `${hero("Playground", "For agents", "Everything a person does here, an agent does with <code>curl</code> or an MCP client: no browser, no CAPTCHA, no account, no key. The limits are the same for both, and every refusal says why in JSON.")}
+    <div class="page two">
+      <div>
+        <section aria-labelledby="a-run"><h2 id="a-run">Run code</h2>
+          ${blocks.map(([k, t, c]) => `<div class="stack">${consoleHTML("c-" + k, t, c)}</div>`).join("")}
+          <h3>What a run answers</h3><p>Keys always in this order, <code>null</code> when they do not apply. This one is the Merhaba example, recorded.</p>
+          ${consoleHTML("c-answer", "json · 200 OK", JSON.stringify(hello, null, 2))}
+        </section>
+        <section aria-labelledby="a-err"><h2 id="a-err">When it says no</h2>
+          <p>Every error is an RFC 9457 problem, <code>application/problem+json</code>. Every <code>type</code> is a page, and every page has a Markdown twin. A 429 or 503 carries <code>Retry-After</code>.</p>
+          ${consoleHTML("c-problem", "json · 429 Too Many Requests", JSON.stringify({ type: `${D.base}/problems/rate-limited`, title: "Too many runs from you", status: 429, detail: "Your ten runs in hand are used up. One comes back every 6 seconds.", retry_after: 4 }, null, 2))}
+          <p class="copy-row"><a href="#/problems">All ${D.problems.length} problems</a></p>
+        </section>
+        <section aria-labelledby="a-mcp"><h2 id="a-mcp">MCP</h2>
+          <p><code>POST ${D.base}/mcp</code>, streamable HTTP, JSON answers, protocol revision 2026-07-28. Clients on 2025-11-25 and 2025-06-18 are answered too. Same limits as the API, same buckets.</p>
+          <table class="prose-table"><thead><tr><th scope="col">Tool</th><th scope="col">Takes</th><th scope="col">Answers</th><th scope="col">Note</th></tr></thead><tbody>
+          ${D.mcpTools.map((t) => `<tr><th scope="row"><code>${t.name}</code></th><td><code>${esc(t.input)}</code></td><td>${esc(t.output)}</td><td>${esc(t.note)}</td></tr>`).join("")}</tbody></table>
+          ${consoleHTML("c-mcp1", "sh · list the tools", mcpList)}
+          <div class="stack">${consoleHTML("c-mcp2", "sh · run a snippet", mcpCall)}</div>
+        </section>
       </div>
-      ${twinLink("/api")}
-    </article>`;
+      <div>
+        <section aria-labelledby="a-ep"><h2 id="a-ep">Endpoints</h2>
+          <ul class="endpoints">${D.api.map(([m, p, w]) => `<li><span class="m m-${m.toLowerCase()}">${m}</span> <code>${esc(p)}</code><span>${esc(w)}</span></li>`).join("")}</ul>
+          <p class="small">Only <code>application/json</code> is accepted. Every answer carries <code>RateLimit-Limit</code>, <code>RateLimit-Remaining</code> and <code>RateLimit-Reset</code>. The whole surface is in <code>/openapi.json</code>, OpenAPI 3.1.</p>
+        </section>
+        <section aria-labelledby="a-twin"><h2 id="a-twin">Every page in Markdown</h2>
+          <p>Add <code>.md</code> to any path, or send <code>Accept: text/markdown</code>. The two answers are the same bytes. A page that only makes sense in a browser, like the editor, documents the API call instead.</p>
+          <p><a href="#/api.md">This page's twin</a>. <a href="#/index.md">The workspace's twin</a>.</p>
+        </section>
+        <section aria-labelledby="a-llms"><h2 id="a-llms">llms.txt</h2>
+          <p>Where to start, for a model. Also <code>/llms-full.txt</code>, <code>/sitemap.xml</code> and <code>/robots.txt</code>.</p>
+          ${consoleHTML("c-llms", "llms.txt", D.llmsTxt)}
+        </section>
+      </div>
+    </div>
+    ${twinLink("/api")}`;
   }
 
   function viewAbout() {
-    return `${plate("about", "band")}<article class="page about">
-      <header class="page-h"><h1>Limits and privacy</h1><p class="lede">Your program runs on our server, not in your browser. Here is what it can do there, how much of it everyone gets, and what we keep.</p></header>
+    return `${hero("Playground", "Limits and privacy", "Your program runs on our server, not in your browser. Here is what it can do there, how much of it everyone gets, and what we keep.")}
+    <div class="page about">
       ${D.aboutHtml}
-      <section aria-labelledby="ab-now"><h2 id="ab-now">Your bucket right now</h2><p>In this mock: <span data-slot="tokens"></span> of ${D.limits.bucket} runs in hand. Press Run eleven times in a row in the playground and the eleventh answers <a href="#/problems/rate-limited">rate-limited</a>.</p></section>
+      <section class="about-sec" aria-labelledby="ab-now"><h2 id="ab-now">Your bucket right now</h2><p>In this mock: <span data-slot="tokens"></span> of ${D.limits.bucket} runs in hand. Press Run eleven times in a row in the workspace and the eleventh answers <a href="#/problems/rate-limited">rate-limited</a>.</p></section>
       ${twinLink("/about")}
-    </article>`;
+    </div>`;
   }
 
   function viewProblems() {
-    return `<article class="page">
-      <header class="page-h"><h1>Problems</h1><p class="lede">Every error the API answers is one of these, as <code>application/problem+json</code>. The editor shows the same ones in words.</p></header>
-      <table class="problems"><thead><tr><th scope="col">Status</th><th scope="col">Code</th><th scope="col">Means</th></tr></thead><tbody>
-      ${D.problems.map((p) => `<tr><td>${p.status}</td><th scope="row"><a href="#/problems/${p.code}">${p.code}</a></th><td>${esc(p.title)}</td></tr>`).join("")}</tbody></table>
+    return `${hero("Playground", "Problems", "Every error the API answers is one of these, as <code>application/problem+json</code>. The workspace shows the same ones in words.")}
+    <div class="page">
+      <table class="prose-table"><thead><tr><th scope="col">Status</th><th scope="col">Code</th><th scope="col">Means</th></tr></thead><tbody>
+      ${D.problems.map((p) => `<tr><td><code>${p.status}</code></td><th scope="row"><a href="#/problems/${p.code}"><code>${p.code}</code></a></th><td>${esc(p.title)}</td></tr>`).join("")}</tbody></table>
       ${twinLink("/problems")}
-    </article>`;
+    </div>`;
   }
   function viewProblem(code) {
     const p = D.problems.find((x) => x.code === code); if (!p) return viewNotFound();
-    return `<article class="page problem-page">
-      <p class="crumb"><a href="#/problems">Problems</a></p>
-      <header class="page-h"><p class="p-code"><span class="p-status">${p.status}</span> <code>${p.code}</code></p><h1>${esc(p.title)}</h1><p class="lede">${esc(p.meaning)}</p></header>
+    return `${hero(`Problem · ${p.status}`, esc(p.title), esc(p.meaning))}
+    <div class="page">
+      <p class="small"><a href="#/problems">All problems</a> · <code>${p.code}</code></p>
       <section aria-labelledby="pr-do"><h2 id="pr-do">What to do</h2><p>${esc(p.fix)}</p></section>
-      <section aria-labelledby="pr-json"><h2 id="pr-json">As the API answers it</h2><pre class="json" tabindex="0">${esc(JSON.stringify({ type: `${D.base}/problems/${p.code}`, title: p.title, status: p.status, detail: p.meaning }, null, 2))}</pre></section>
+      <section aria-labelledby="pr-json"><h2 id="pr-json">As the API answers it</h2>${consoleHTML("pr-body", `json · ${p.status}`, JSON.stringify({ type: `${D.base}/problems/${p.code}`, title: p.title, status: p.status, detail: p.meaning }, null, 2))}</section>
       ${twinLink("/problems/" + code)}
-    </article>`;
+    </div>`;
   }
   function viewTwin(path) {
     const md = twin(path);
-    return `<article class="page twin">
-      <header class="page-h"><h1>Markdown twin of <code>${esc(path)}</code></h1>
-      <p class="lede">What <code>GET ${esc(path === "/" ? "/index.md" : path + ".md")}</code> answers, <code>Content-Type: text/markdown; charset=utf-8</code>. A request for <code>${esc(path)}</code> with <code>Accept: text/markdown</code> gets the same bytes.</p></header>
-      <pre class="md" tabindex="0" id="twin-md">${esc(md)}</pre>
-      <p class="dlg-actions"><button type="button" data-copy="#twin-md">Copy the Markdown</button> <a href="#${path}">Back to the page</a></p>
-    </article>`;
+    return `${hero("Markdown twin", `<code>${esc(path === "/" ? "/index.md" : path + ".md")}</code>`, `What <code>GET ${esc(path === "/" ? "/index.md" : path + ".md")}</code> answers, <code>Content-Type: text/markdown; charset=utf-8</code>. A request for <code>${esc(path)}</code> with <code>Accept: text/markdown</code> gets the same bytes.`, { actions: `<a class="button button--ghost" href="#${path}">← Back to the page</a>` })}
+    <div class="page twin">${consoleHTML("twin-md", "text/markdown", md)}</div>`;
   }
   function viewNotFound() {
-    return `<article class="page"><header class="page-h"><h1>No page here</h1><p class="lede">Nothing lives at this address. <a href="#/">Go to the playground</a>.</p></header></article>`;
+    return `${hero("Playground", "No page here", "Nothing lives at this address.", { actions: `<a class="button" href="#/">Go to the workspace →</a>` })}`;
   }
 
   // -------------------------------------------------------------- router
@@ -980,9 +984,9 @@
     const main = $("#main");
     main.innerHTML = html;
     main.dataset.route = isTwin ? "twin" : (parts[0] || "playground");
-    document.title = `${title}: try iyi`;
+    document.title = `${title}: Playground: iyi`;
     for (const [href, match] of NAV) {
-      const a = $(`#site-nav a[href="${href}"]`);
+      const a = $(`.subnav a[href="${href}"]`);
       if (a) a.setAttribute("aria-current", !isTwin && match(base) ? "page" : "false");
     }
     $("#twin-foot").href = "#" + (base === "/" ? "/index" : base) + ".md";

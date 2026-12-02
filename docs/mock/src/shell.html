@@ -4,8 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<meta name="color-scheme" content="light dark">
-<title>try iyi</title>
+<meta name="color-scheme" content="dark light">
+<title>Playground: iyi</title>
+<link rel="icon" type="image/png" sizes="32x32" href="%%FAVICON%%">
 <!-- The real page also carries a link rel=alternate of type text/markdown to its .md twin (C-T 3); the mock has no files to point at, so its twins are the #/....md routes. -->
 <style>
 %%FONTS%%
@@ -14,30 +15,80 @@
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<aside class="mockbar" aria-label="About this mock">
-  <p>A mock of try.iyi.dev for review. Every output is recorded from iyi 0.22.0, and nothing leaves this page.</p>
-  <p class="mock-ctl"><span id="sim-label">Answers normally</span> <button type="button" data-act="simulate">Simulate a server answer</button></p>
+<aside class="mock-notice" aria-label="About this mock">
+  <div class="wrap">
+    <p>A mock of try.iyi.dev for review. Every output is recorded from iyi 0.22.0, and nothing leaves this page.</p>
+    <p class="mock-ctl"><span id="sim-label">Answers normally.</span> <button type="button" class="copy" data-act="simulate">Simulate a server answer</button></p>
+  </div>
 </aside>
-<header class="top">
-  <a class="mark" href="#/" aria-label="try iyi, the playground">%%NOKTA%%<span class="mk-try">try</span><span class="mk-dom">.iyi.dev</span></a>
-  <button type="button" class="nav-btn" data-act="nav" aria-expanded="false" aria-controls="site-nav">Menu</button>
-  <nav id="site-nav" aria-label="Site" data-open="false">
-    <ul>
-      <li><a href="#/">%%NOKTA%%Playground</a></li>
-      <li><a href="#/examples">%%NOKTA%%Examples</a></li>
-      <li><a href="#/tour">%%NOKTA%%Tour</a></li>
-      <li><a href="#/api">%%NOKTA%%For agents</a></li>
-      <li><a href="#/about">%%NOKTA%%Limits and privacy</a></li>
-    </ul>
-    <p class="top-tools"><span class="ver-top">iyi 0.22.0</span> <button type="button" data-act="theme">Theme: system</button> <button type="button" data-act="keymap-global" aria-keyshortcuts="Shift+Slash">Keys <kbd>?</kbd></button></p>
-  </nav>
+<header class="masthead">
+  <div class="masthead-inner">
+    <a class="wordmark" href="https://iyi.dev/" aria-label="iyi, home"><img src="%%MASCOT56%%" alt="" width="28" height="26"><span>iyi</span></a>
+    <nav id="site-nav" aria-label="Sections">
+      <ul>
+        <li><a href="https://iyi.dev/why/">Why iyi</a></li>
+        <li><a href="https://iyi.dev/learn/">Learn</a></li>
+        <li><a href="https://iyi.dev/reference/">Reference</a></li>
+        <li><a href="https://iyi.dev/agents/">Agents</a></li>
+        <li><a href="#/" aria-current="page">Playground</a></li>
+        <li><a href="https://iyi.dev/blog/">Blog</a></li>
+        <li><a href="https://iyi.dev/install/">Install</a></li>
+        <li><a href="https://packs.iyi.dev/">Packages</a></li>
+        <li><a href="https://forum.iyi.dev/">Forum</a></li>
+        <li><a href="https://github.com/iyilang/iyi">GitHub</a></li>
+      </ul>
+    </nav>
+    <div class="masthead-controls">
+      <button type="button" class="icon-button scheme-toggle" data-act="theme"><svg class="to-dark" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M14 8.53A6 6 0 1 1 7.47 2a4.67 4.67 0 0 0 6.53 6.53z"></path></svg><svg class="to-light" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="3"></circle><path d="M8 1.1V3.4M8 12.6V14.9M1.1 8H3.4M12.6 8H14.9M3.12 3.12l1.63 1.63M11.25 11.25l1.63 1.63M3.12 12.88l1.63-1.63M11.25 4.75l1.63-1.63"></path></svg><span class="visually-hidden">Switch the color scheme</span></button>
+      <button type="button" class="icon-button menu-toggle" data-act="nav" aria-expanded="false" aria-controls="site-nav" aria-label="Menu"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span></button>
+    </div>
+  </div>
 </header>
-<main id="main" tabindex="-1"></main>
-<footer class="foot">
-  <p>This page as Markdown: <a id="twin-foot" href="#/index.md">/index.md</a>. For models: <a href="#/api">llms.txt and the API</a>. The book: <a href="https://iyi-guides.web.app/">iyi guides</a>. The language: <a href="https://iyi.dev/">iyi.dev</a>.</p>
-  <p>Programs run with iyi 0.22.0 on our server. The iyi compiler and these pages are Apache-2.0.</p>
+<nav class="subnav" aria-label="Playground">
+  <ul class="wrap">
+    <li class="label" aria-hidden="true"><img src="%%MASCOT80%%" alt="">Playground</li>
+    <li><a href="#/">Workspace</a></li>
+    <li><a href="#/examples">Examples</a></li>
+    <li><a href="#/tour">Tour</a></li>
+    <li><a href="#/api">For agents</a></li>
+    <li><a href="#/about">Limits and privacy</a></li>
+    <li><button type="button" class="linkish keys-link" data-act="keymap-global" aria-keyshortcuts="Shift+Slash">Keys <kbd>?</kbd></button></li>
+  </ul>
+</nav>
+<main id="main" tabindex="-1" class="wrap"></main>
+<footer class="colophon">
+  <div class="colophon-inner">
+    <div class="colophon-top">
+      <div class="colophon-brand">
+        <a class="wordmark wordmark--large" href="https://iyi.dev/"><img src="%%MASCOT80%%" alt="The iyi mascot, a waving heart" width="40" height="37"><span>iyi</span></a>
+        <p><strong>iyi is Turkish for good.</strong> iyi, or iyilang, is a fast, compiled programming language for developers and the agents working beside them, built on a single refusal: a module compiles against what its dependencies declare, never against what they do. Quick builds and small binaries follow from it.</p>
+        <a class="button button--ink" href="https://iyi.dev/install/">Install iyi →</a>
+      </div>
+      <nav class="colophon-links" aria-label="Footer">
+        <ul>
+          <li><a href="https://iyi.dev/why/">Why iyi</a></li>
+          <li><a href="https://iyi.dev/learn/">Learn</a></li>
+          <li><a href="https://iyi.dev/reference/">Reference</a></li>
+          <li><a href="https://iyi.dev/agents/">Agents</a></li>
+          <li><a href="#/">Playground</a></li>
+          <li><a href="https://iyi.dev/blog/">Blog</a></li>
+          <li><a href="https://iyi.dev/install/">Install</a></li>
+        </ul>
+        <ul>
+          <li><a href="https://packs.iyi.dev/">Packages</a></li>
+          <li><a href="https://github.com/iyilang/iyi">Source on GitHub</a></li>
+          <li><a href="https://www.reddit.com/r/iyilang/">Reddit</a></li>
+          <li><a href="https://discord.gg/hKYtbSNTx2">Discord</a></li>
+          <li><a href="https://forum.iyi.dev/">Forum</a></li>
+          <li><a href="https://x.com/iyi_lang">X</a></li>
+          <li><a href="https://iyi.dev/project/notice/">License and notices</a></li>
+        </ul>
+      </nav>
+    </div>
+    <p class="colophon-bottom"><span>latest release <a href="https://github.com/iyilang/iyi/releases/tag/v0.22.0">0.22.0</a> · 2026-11-22</span><span>this page as Markdown: <a id="twin-foot" href="#/index.md">/index.md</a> · programs run on our server with iyi 0.22.0</span></p>
+  </div>
 </footer>
-<p id="copy-status" class="vh" role="status" aria-live="polite"></p>
+<p id="copy-status" class="visually-hidden" role="status" aria-live="polite"></p>
 
 <dialog id="dlg-keymap" aria-labelledby="km-h">
   <div class="dlg">
@@ -51,7 +102,7 @@
       <tr><th scope="row"><kbd>Escape</kbd></th><td>From the editor to its buttons</td></tr>
       <tr><th scope="row"><kbd>?</kbd></th><td>This list, from anywhere outside a text box</td></tr>
     </tbody></table>
-    <p class="dlg-actions"><button type="button" class="dlg-x" data-close>Close</button></p>
+    <p class="dlg-actions"><button type="button" class="button button--ghost dlg-x" data-close>Close</button></p>
   </div>
 </dialog>
 
@@ -59,7 +110,7 @@
   <div class="dlg">
     <h2 id="sh-h">Share this program</h2>
     <div data-slot="share-body"></div>
-    <p class="dlg-actions"><button type="button" class="dlg-x" data-close>Close</button></p>
+    <p class="dlg-actions"><button type="button" class="button button--ghost dlg-x" data-close>Close</button></p>
   </div>
 </dialog>
 
@@ -68,7 +119,7 @@
     <h2 id="sim-h">Simulate a server answer</h2>
     <p>Mock only. The next Run, Check, Format or Explain answers with the problem you pick, so each refusal can be seen. Rate limiting is also real here: press Run eleven times quickly.</p>
     <ul class="sim-list">%%SIMULATE%%</ul>
-    <p class="dlg-actions"><button type="button" class="dlg-x" data-close>Done</button></p>
+    <p class="dlg-actions"><button type="button" class="button button--ghost dlg-x" data-close>Done</button></p>
   </div>
 </dialog>
 

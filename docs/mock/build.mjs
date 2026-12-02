@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import * as C from "./src/content.mjs";
-import { plate, noktaSvg } from "./src/karalama.mjs";
+const png = (p) => `data:image/png;base64,${b64(p)}`;
 
 const ROOT = import.meta.dir;
 const read = (p) => readFileSync(join(ROOT, p), "utf8");
@@ -18,47 +18,24 @@ const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 // ---------------------------------------------------------------- fonts
 const LATIN = "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD";
 const LATIN_EXT = "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF";
-const font = (fam, file, style, weight, range) =>
-  `@font-face{font-family:"${fam}";font-style:${style};font-weight:${weight};font-display:swap;src:url(data:font/woff2;base64,${b64(file)}) format("woff2");unicode-range:${range}}`;
-const AL = "node_modules/@fontsource-variable/alegreya/files/";
-const AS = "node_modules/@fontsource/alegreya-sans/files/";
-const AM = "node_modules/@fontsource-variable/atkinson-hyperlegible-mono/files/";
+const font = (fam, file, style, weight, range, stretch = "") =>
+  `@font-face{font-family:"${fam}";font-style:${style};font-weight:${weight};${stretch ? `font-stretch:${stretch};` : ""}font-display:swap;src:url(data:font/woff2;base64,${b64(file)}) format("woff2");unicode-range:${range}}`;
+// The faces iyi.dev serves: Mona Sans with its weight and width axes, and
+// JetBrains Mono for code and small labels. Both are SIL OFL 1.1.
+const MS = "node_modules/@fontsource-variable/mona-sans/files/";
+const JB = "node_modules/@fontsource-variable/jetbrains-mono/files/";
 const fonts = [
-  font("Alegreya Try", AL + "alegreya-latin-wght-normal.woff2", "normal", "400 900", LATIN),
-  font("Alegreya Try", AL + "alegreya-latin-ext-wght-normal.woff2", "normal", "400 900", LATIN_EXT),
-  font("Alegreya Try", AL + "alegreya-latin-wght-italic.woff2", "italic", "400 900", LATIN),
-  font("Alegreya Try", AL + "alegreya-latin-ext-wght-italic.woff2", "italic", "400 900", LATIN_EXT),
-  ...[400, 500, 700].flatMap((w) => [
-    font("Alegreya Sans Try", AS + `alegreya-sans-latin-${w}-normal.woff2`, "normal", w, LATIN),
-    font("Alegreya Sans Try", AS + `alegreya-sans-latin-ext-${w}-normal.woff2`, "normal", w, LATIN_EXT),
-  ]),
-  font("Atkinson Mono Try", AM + "atkinson-hyperlegible-mono-latin-wght-normal.woff2", "normal", "200 800", LATIN),
-  font("Atkinson Mono Try", AM + "atkinson-hyperlegible-mono-latin-ext-wght-normal.woff2", "normal", "200 800", LATIN_EXT),
-  font("Atkinson Mono Try", AM + "atkinson-hyperlegible-mono-latin-wght-italic.woff2", "italic", "200 800", LATIN),
+  font("Mona Sans Variable", MS + "mona-sans-latin-standard-normal.woff2", "normal", "200 900", LATIN, "75% 125%"),
+  font("Mona Sans Variable", MS + "mona-sans-latin-ext-standard-normal.woff2", "normal", "200 900", LATIN_EXT, "75% 125%"),
+  font("JetBrains Mono Variable", JB + "jetbrains-mono-latin-wght-normal.woff2", "normal", "100 800", LATIN),
+  font("JetBrains Mono Variable", JB + "jetbrains-mono-latin-ext-wght-normal.woff2", "normal", "100 800", LATIN_EXT),
+  font("JetBrains Mono Variable", JB + "jetbrains-mono-latin-wght-italic.woff2", "italic", "100 800", LATIN),
 ].join("\n");
 
-// --------------------------------------------------------------- plates
-// Light: lampblack on the sheet with the master's red. Dark: the same drills
-// in pale ink on the lamp-lit board.
-const LIGHT = { ink: "#141614", red: "#b3262f", paper: "#fcfcf9", rule: "rgba(20,22,20,0.08)" };
-const DARK = { ink: "#eceee6", inkOpacity: 0.46, red: "#ff8f92", paper: "#212c26", rule: "rgba(236,238,230,0.06)" };
-const svgUri = (svg) => "data:image/svg+xml," + encodeURIComponent(svg).replace(/'/g, "%27");
-const PLATES = {
-  model: { w: 2400, h: 130, rows: 1, seed: 3, corrections: 3 },
-  rail: { w: 360, h: 640, rows: 7, seed: 5 },
-  examples: { w: 1800, h: 300, rows: 3, seed: 11 },
-  tour: { w: 1800, h: 300, rows: 3, seed: 29 },
-  agents: { w: 1800, h: 300, rows: 3, seed: 47 },
-  about: { w: 1800, h: 300, rows: 3, seed: 83 },
-};
-const plates = {};
-let plateBytes = 0;
-for (const [name, p] of Object.entries(PLATES)) {
-  const light = svgUri(plate({ ...p, ...LIGHT }));
-  const dark = svgUri(plate({ ...p, ...DARK }));
-  plateBytes += light.length + dark.length;
-  plates[name] = { light, dark };
-}
+// --------------------------------------------------------------- images
+// The mascot and favicon are copied from iyilang/website (public/), never redrawn.
+const img = { mascot: png("assets/mascot.png"), mascot80: png("assets/mascot-80.png"), mascot56: png("assets/mascot-56.png") };
+const favicon = png("assets/favicon-32.png");
 
 // ------------------------------------------------------------ result ids
 // C-A: id = "r_" + base32(sha256(canonical JSON of {version, mode, source, stdin}))[0..26].
@@ -144,11 +121,10 @@ ${TOUR.map((t) => `- [${t.n}. ${t.title}](${B}/tour/${t.path}.md): ${t.prompt.sp
 `;
 
 // ---------------------------------------------------------------- data
-const nokta = noktaSvg(12);
 const data = {
   version: VERSION, compiler: rec.compiler, recorded_at: rec.recorded_at.replace(/\.\d+Z$/, "Z"), base: B, guides: C.GUIDES,
   records: rec.programs, ids, examples: C.EXAMPLES, groups: C.GROUPS, tour: TOUR, problems: C.PROBLEMS, simulate: C.SIMULATE,
-  api: C.API, mcpTools: C.MCP_TOOLS, limits: C.LIMITS, chapters: C.CHAPTERS, spec, ruleWords: C.RULE_WORDS, llmsTxt, aboutHtml, aboutMd, plates, nokta,
+  api: C.API, mcpTools: C.MCP_TOOLS, limits: C.LIMITS, chapters: C.CHAPTERS, spec, ruleWords: C.RULE_WORDS, llmsTxt, aboutHtml, aboutMd, img,
 };
 
 const simulate = C.SIMULATE.map((s) => `<li><button type="button" data-sim="${s.id}" aria-pressed="${s.id === "" ? "true" : "false"}">${esc(s.label)}</button></li>`).join("");
@@ -156,7 +132,9 @@ const simulate = C.SIMULATE.map((s) => `<li><button type="button" data-sim="${s.
 let html = read("src/shell.html")
   .replace("%%FONTS%%", () => fonts)
   .replace("%%STYLE%%", () => read("src/style.css"))
-  .replaceAll("%%NOKTA%%", () => nokta)
+  .replace("%%FAVICON%%", () => favicon)
+  .replaceAll("%%MASCOT56%%", () => img.mascot56)
+  .replaceAll("%%MASCOT80%%", () => img.mascot80)
   .replace("%%SIMULATE%%", () => simulate)
   .replace("%%DATA%%", () => JSON.stringify(data).replace(/</g, "\\u003c"))
   .replace("%%APP%%", () => read("src/app.js"));
@@ -171,4 +149,4 @@ for (const bad of ["\u2014", "\u2013", "lorem", "ipsum", "http-equiv", "%%"]) {
 }
 if (/\b(src|href)="(?!#|data:|https:\/\/)[^"]+"/.test(html.replace(/<script[\s\S]*?<\/script>/g, ""))) throw new Error("a local src or href is left in the markup");
 writeFileSync(join(ROOT, "try-mock.html"), html);
-console.log(`wrote try-mock.html ${(html.length / 1024).toFixed(0)} KB (plates ${(plateBytes / 1024).toFixed(0)} KB), ${Object.keys(rec.programs).length} recorded programs, ${TOUR.length} tour steps`);
+console.log(`wrote try-mock.html ${(html.length / 1024).toFixed(0)} KB, ${Object.keys(rec.programs).length} recorded programs, ${TOUR.length} tour steps`);
