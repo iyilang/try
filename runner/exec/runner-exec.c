@@ -774,6 +774,8 @@ static int budget_verdict(const struct census *c, const char *dir,
 static int over_budget(const char *dir,
                        const struct scratch_baseline *baseline) {
   struct census c = scan_census("/proc", 0);
+  if (c.broken)
+    reap_failed = 1;
   return budget_verdict(&c, dir, baseline);
 }
 
