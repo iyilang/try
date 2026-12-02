@@ -515,8 +515,8 @@ static int filesystem_usage(const char *dir, struct scratch_baseline *usage) {
 
 /* Count one run by descriptor, without following symlinks. Each name counts
  * as an entry. Hard links count bytes more than once, conservatively. Stop once
- * a limit is exceeded; a changing tree or an unreadable entry fails closed,
- * except for entries confirmed gone during iteration. fd is consumed. */
+ * a limit is exceeded. An entry that cannot be inspected makes the sample
+ * unreadable, including when a name changes during the walk. fd is consumed. */
 static int scratch_tree(int fd, unsigned int depth, unsigned long long *bytes,
                         unsigned long long *inodes) {
   if (depth >= 1024) {
@@ -544,8 +544,6 @@ static int scratch_tree(int fd, unsigned int depth, unsigned long long *bytes,
       continue;
     struct stat st;
     if (fstatat(dirfd(dir), entry->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
-      if (errno == ENOENT)
-        continue;
       result = -1;
       break;
     }
@@ -568,8 +566,6 @@ static int scratch_tree(int fd, unsigned int depth, unsigned long long *bytes,
       int child = openat(dirfd(dir), entry->d_name,
                          O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
       if (child < 0) {
-        if (errno == ENOENT)
-          continue;
         result = -1;
         break;
       }
