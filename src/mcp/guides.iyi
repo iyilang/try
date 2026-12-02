@@ -1,0 +1,376 @@
+module src/mcp/guides
+
+import std/http::{HTTP, Response}
+import std/json::{JSON, Any}
+import std/time::{Time}
+import std/uri::{URI}
+import web/iyi_web/store::{HashStore}
+import src/problem::{Problem}
+import src/jsonx::{str_of, i32_of, array_of}
+import src/governor::{Governor}
+import src/limits::{Bucket, take_token, tokens_at, bucket_key}
+
+# Bounds on the upstream guides (TRY-MCP-GUIDES-001). The guides are public
+# and small; these keep their load and this front's memory fixed.
+#
+#   - at most GUIDE_SLOTS upstream fetches run at once. A fetch that finds no
+#     free slot answers busy at once: nothing queues.
+#   - each client address has CLIENT_CAPACITY upstream fetches, one back every
+#     CLIENT_REFILL_MS. A client over its bucket answers rate-limited.
+#   - each guide call has DEADLINE_MS in all, and each fetch gets what is left,
+#     at most UPSTREAM_TIMEOUT_MS.
+#   - an upstream answer over its size limit is refused and never cached or
+#     sent. The HTTP client has no byte cap, so the body is read whole; the
+#     deadline is what bounds the time.
+#   - chapters and search results are cached for a short time, the index for
+#     five minutes. A cache hit costs no fetch, so it takes no slot or token.
+#
+# The blocklist applies to every guide tool, as it does to the others.
+
+GUIDE_SLOTS = 4
+CLIENT_CAPACITY = 8.0
+CLIENT_REFILL_MS = 6000_i64
+CLIENT_TABLE_MAX = 4096
+CLIENT_TABLE_FULL_SECONDS = 6
+UPSTREAM_TIMEOUT_MS = 3000_i64
+DEADLINE_MS = 6000_i64
+MIN_FETCH_MS = 200_i64
+INDEX_BYTES = 1048576
+CHAPTER_BYTES = 262144
+SEARCH_BYTES = 131072
+INDEX_TTL_MS = 300000_i64
+CHAPTER_TTL_MS = 300000_i64
+SEARCH_TTL_MS = 60000_i64
+INDEX_CAP_BYTES = 1048576_i64
+CHAPTER_CAP_BYTES = 4194304_i64
+SEARCH_CAP_BYTES = 2097152_i64
+
+# One cached upstream answer and when it was fetched.
+struct Stored
+  getter body : String
+  getter stamp_ms : Int64
+
+  def initialize(@body : String, @stamp_ms : Int64)
+  end
+end
+
+# Upstream answers by key, within a byte cap. Expired answers go first when
+# room is needed. An answer that still does not fit is not stored, so the next
+# read goes upstream.
+class UpstreamCache
+  @items : HashStore(String, Stored)
+  @ttl_ms : Int64
+  @cap_bytes : Int64
+
+  def initialize(@ttl_ms : Int64, @cap_bytes : Int64)
+    @items = HashStore(String, Stored).new
+  end
+
+  def get(key : String, now_ms : Int64) : String?
+    found = @items[key]?
+    return nil if found.nil?
+    return nil if now_ms - found.stamp_ms >= @ttl_ms
+    found.body
+  end
+
+  def put(key : String, body : String, now_ms : Int64) : Bool
+    @items.update do |items|
+      items.keys.each do |k|
+        old = items[k]?
+        items.delete(k) if old && now_ms - old.stamp_ms >= @ttl_ms
+      end
+      used = 0_i64
+      items.each_value { |v| used += v.body.bytesize.to_i64 }
+      previous = items[key]?
+      used -= previous.body.bytesize.to_i64 if previous
+      if used + body.bytesize.to_i64 > @cap_bytes
+        false
+      else
+        items[key] = Stored.new(body, now_ms)
+        true
+      end
+    end
+  end
+end
+
+pub class Guides
+  @index : UpstreamCache
+  @chapters : UpstreamCache
+  @searches : UpstreamCache
+  @clients : HashStore(String, Bucket)
+  @slots : Governor
+
+  def initialize(@base : String)
+    @index = UpstreamCache.new(INDEX_TTL_MS, INDEX_CAP_BYTES)
+    @chapters = UpstreamCache.new(CHAPTER_TTL_MS, CHAPTER_CAP_BYTES)
+    @searches = UpstreamCache.new(SEARCH_TTL_MS, SEARCH_CAP_BYTES)
+    @clients = HashStore(String, Bucket).new
+    # This instance's own slots, with no queue. The budget is not used here.
+    @slots = Governor.new(GUIDE_SLOTS, 0, 0_i64, 0_i64)
+  end
+
+  def unavailable : Problem
+    Problem.new("guides-unavailable", "the guides are not available; try again later", 60)
+  end
+
+  # One upstream GET. The slot comes first and the client's bucket second, so a
+  # refused call never reaches the upstream, and the slot is returned however
+  # the fetch ends.
+  def fetch(address : String, path : String, accept : String, limit : Int32, missing_is_not_found : Bool, deadline : Int64) : String | Problem
+    return unavailable if @base.empty?
+    return Problem.new("guides-unavailable", "every guide lookup is in use; try again shortly", 1) unless @slots.acquire_slot(0_i64)
+    defer @slots.release_slot
+    wait = client_take(address)
+    return Problem.new("rate-limited", "this client has used its guide lookups for now; the next one is in about " + wait.to_s + " seconds", wait) if wait > 0
+    left = deadline - Time.utc.to_unix_ms
+    return unavailable if left < MIN_FETCH_MS
+    timeout = left < UPSTREAM_TIMEOUT_MS ? left : UPSTREAM_TIMEOUT_MS
+    headers = {"Accept" => accept, "Accept-Encoding" => "identity"}
+    response = HTTP.request("GET", @base + path, headers, "", redirects: 0, decompress: false, timeout_ms: timeout.to_i32)
+    if response.is_a?(Response)
+      reply = response.as(Response)
+      return Problem.new("not-found", "the requested guide or section does not exist") if reply.status == 404 && missing_is_not_found
+      return reply.body if reply.status == 200 && reply.body.bytesize <= limit
+    end
+    unavailable
+  end
+
+  # Takes one of the client's upstream fetches. Answers 0 when one was taken,
+  # else the whole seconds to the next. A full table drops buckets that have
+  # refilled, since a full bucket behaves as a new one. If it is still full, a
+  # new client is told to retry in CLIENT_TABLE_FULL_SECONDS, so the table stays bounded.
+  def client_take(address : String) : Int32
+    now = Time.utc.to_unix_ms
+    key = bucket_key(address)
+    @clients.update do |buckets|
+      if buckets.size >= CLIENT_TABLE_MAX && buckets[key]?.nil?
+        buckets.keys.each do |k|
+          old = buckets[k]?
+          buckets.delete(k) if old && tokens_at(old, now, CLIENT_CAPACITY, CLIENT_REFILL_MS) >= CLIENT_CAPACITY
+        end
+      end
+      if buckets.size >= CLIENT_TABLE_MAX && buckets[key]?.nil?
+        CLIENT_TABLE_FULL_SECONDS
+      else
+        current = buckets[key]? || Bucket.new(CLIENT_CAPACITY, now)
+        taken = take_token(current, now, CLIENT_CAPACITY, CLIENT_REFILL_MS)
+        buckets[key] = taken.bucket
+        taken.allowed ? 0 : taken.retry_after
+      end
+    end
+  end
+
+  # The guide index, from the cache when fresh.
+  def index_text(address : String, deadline : Int64) : String | Problem
+    now = Time.utc.to_unix_ms
+    cached = @index.get("index", now)
+    return cached.as(String) if cached
+    body = fetch(address, "/guides.json", "application/json", INDEX_BYTES, false, deadline)
+    return body if body.is_a?(Problem)
+    text = body.as(String)
+    parsed = JSON.parse?(text)
+    fields = parsed ? parsed.as_h? : nil
+    parts = fields ? array_of(fields, "parts") : nil
+    return unavailable if parts.nil?
+    @index.put("index", text, now)
+    text
+  end
+
+  # The chapters, in the shape list_guides answers.
+  def listing(address : String, deadline : Int64) : String | Problem
+    body = index_text(address, deadline)
+    return body if body.is_a?(Problem)
+    top = JSON.parse(body.as(String)).as_h
+    parts = array_of(top, "parts").as(Array(Any))
+    JSON.build do |json|
+      json.object do
+        json.field("chapters") do
+          json.array do
+            parts.each do |part|
+              group = part.as_h?
+              next if group.nil?
+              title = str_of(group, "title") || ""
+              (array_of(group, "chapters") || [] of Any).each do |chapter|
+                fields = chapter.as_h?
+                next if fields.nil?
+                slug = str_of(fields, "slug") || ""
+                next unless valid_slug?(slug)
+                json.object do
+                  json.field("slug", slug)
+                  json.field("title", str_of(fields, "title") || "")
+                  json.field("part", title)
+                  json.field("order", i32_of(fields, "order") || 0)
+                  json.field("summary", str_of(fields, "summary") || "")
+                  json.field("url", @base + "/" + slug)
+                  json.field("markdown_url", @base + "/" + slug + ".md")
+                  json.field("spec") { json.raw((fields["spec"]? || JSON.parse("[]")).to_json) }
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  def list(address : String) : String | Problem
+    listing(address, Time.utc.to_unix_ms + DEADLINE_MS)
+  end
+
+  # One chapter's Markdown, from the cache when fresh.
+  def chapter_text(address : String, slug : String, deadline : Int64) : String | Problem
+    now = Time.utc.to_unix_ms
+    cached = @chapters.get(slug, now)
+    return cached.as(String) if cached
+    body = fetch(address, "/" + slug + ".md", "text/markdown", CHAPTER_BYTES, true, deadline)
+    return body if body.is_a?(Problem)
+    @chapters.put(slug, body.as(String), now)
+    body
+  end
+
+  def read(address : String, slug : String, section : String?) : String | Problem
+    return Problem.new("invalid-request", "slug must contain lowercase letters, digits and single hyphens") unless valid_slug?(slug)
+    return Problem.new("invalid-request", "section is too long") if section && section.bytesize > 200
+    deadline = Time.utc.to_unix_ms + DEADLINE_MS
+    found = listing(address, deadline)
+    return found if found.is_a?(Problem)
+    chapters = JSON.parse(found.as(String))["chapters"].as_a
+    title = nil
+    chapters.each do |chapter|
+      fields = chapter.as_h?
+      next if fields.nil?
+      title = str_of(fields, "title") if str_of(fields, "slug") == slug
+    end
+    return Problem.new("not-found", "there is no guide with that slug") if title.nil?
+    body = chapter_text(address, slug, deadline)
+    return body if body.is_a?(Problem)
+    markdown = body.as(String)
+    if section
+      selected = heading_section(markdown, section)
+      return Problem.new("not-found", "there is no section with that heading id") if selected.nil?
+      markdown = selected
+    end
+    JSON.build do |json|
+      json.object do
+        json.field("slug", slug)
+        json.field("title", title.as(String))
+        json.field("url", @base + "/" + slug + (section ? "#" + section : ""))
+        json.field("markdown", markdown)
+      end
+    end
+  end
+
+  # One search answer, from the cache when fresh. The key holds the query and
+  # the limit the upstream was asked for.
+  def search_body(address : String, query : String, limit : Int32) : String | Problem
+    now = Time.utc.to_unix_ms
+    key = limit.to_s + "|" + query
+    cached = @searches.get(key, now)
+    return cached.as(String) if cached
+    path = "/search?q=" + URI.encode_www_form(query) + "&limit=" + limit.to_s
+    body = fetch(address, path, "application/json", SEARCH_BYTES, false, now + DEADLINE_MS)
+    return body if body.is_a?(Problem)
+    @searches.put(key, body.as(String), now)
+    body
+  end
+
+  def search(address : String, query : String, limit : Int32) : String | Problem
+    return Problem.new("invalid-request", "query must be 1 to 200 characters") if query.strip.empty? || query.size > 200
+    return Problem.new("invalid-request", "limit must be between 1 and 20") if limit < 1 || limit > 20
+    body = search_body(address, query, limit)
+    return body if body.is_a?(Problem)
+    parsed = JSON.parse?(body.as(String))
+    top = parsed ? parsed.as_h? : nil
+    results = top ? array_of(top, "results") : nil
+    return unavailable if results.nil?
+    JSON.build do |json|
+      json.object do
+        json.field("results") do
+          json.array do
+            count = 0
+            results.each do |entry|
+              break if count >= limit
+              fields = entry.as_h?
+              next if fields.nil?
+              url = str_of(fields, "url") || ""
+              url = @base + url if url.starts_with?("/")
+              json.object do
+                json.field("slug", str_of(fields, "slug") || "")
+                json.field("title", str_of(fields, "title") || "")
+                json.field("heading", str_of(fields, "heading") || "")
+                json.field("url", url)
+                json.field("snippet", str_of(fields, "snippet") || "")
+              end
+              count += 1
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+pub def valid_slug?(slug : String) : Bool
+  return false if slug.empty? || slug.bytesize > 200 || slug.starts_with?("-") || slug.ends_with?("-") || slug.includes?("--")
+  slug.chars.each do |c|
+    return false unless (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'
+  end
+  true
+end
+
+# Mirrors the guide renderer's heading slug and duplicate-id convention.
+def heading_slug(text : String) : String
+  result = ""
+  dash = false
+  text.chars.each do |c|
+    next if c == '`' || c == '*' || c == '_'
+    if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+      result += c.to_s
+      dash = false
+    elsif c >= 'A' && c <= 'Z'
+      result += (c.ord + 32).chr.to_s
+      dash = false
+    elsif !result.empty? && !dash
+      result += "-"
+      dash = true
+    end
+  end
+  result.ends_with?("-") ? result[0, result.size - 1] : result
+end
+
+pub def heading_section(markdown : String, wanted : String) : String?
+  found = false
+  level_found = 0
+  fence = false
+  lines = [] of String
+  ids = {} of String => Int32
+  markdown.split('\n').each do |line|
+    stripped = line.strip
+    if stripped.starts_with?("```") || stripped.starts_with?("~~~")
+      fence = !fence
+    elsif !fence && stripped.starts_with?("#")
+      level = 0
+      while level < stripped.size && stripped[level] == '#'
+        level += 1
+      end
+      if level < stripped.size && stripped[level] == ' '
+        if found && level <= level_found
+          break
+        end
+        if level > 1
+          text = stripped[level + 1, stripped.size - level - 1].strip
+          slug = heading_slug(text)
+          count = ids[slug]? || 0
+          ids[slug] = count + 1
+          id = count == 0 ? slug : slug + "-" + (count + 1).to_s
+          if id == wanted
+            found = true
+            level_found = level
+          end
+        end
+      end
+    end
+    lines << line if found
+  end
+  found ? lines.join("\n") + "\n" : nil
+end

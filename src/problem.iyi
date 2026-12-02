@@ -23,6 +23,7 @@ pub def problem_status(code : String) : Int32
   when "busy"                  then 503
   when "daily-budget-exhausted" then 503
   when "runner-unavailable"    then 503
+  when "guides-unavailable"    then 503
   when "runner-failed"         then 502
   when "runner-timeout"        then 504
   else                              500
@@ -44,6 +45,7 @@ pub def problem_title(code : String) : String
   when "busy"                   then "The sandbox is busy"
   when "daily-budget-exhausted" then "The daily sandbox budget is spent"
   when "runner-unavailable"     then "The sandbox is not available"
+  when "guides-unavailable"     then "The guides are not available"
   when "runner-failed"          then "The sandbox failed while running the program"
   when "runner-timeout"         then "The sandbox did not answer in time"
   else                               "Internal error"
@@ -58,7 +60,7 @@ pub def problem_codes : Array(String)
     "source-too-large", "stdin-too-large", "unsupported-media-type",
     "unsupported-version", "rate-limited", "concurrent-run", "busy",
     "daily-budget-exhausted", "runner-unavailable", "runner-failed",
-    "runner-timeout", "internal",
+    "runner-timeout", "guides-unavailable", "internal",
   ]
 end
 

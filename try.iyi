@@ -13,7 +13,7 @@ import src/governor::{Governor}
 import src/runner::{HttpRunner}
 import src/explain::{SpecIndex}
 import src/service::{Service, Answer, LogSink, VERSION, COMPILER, OUTPUT_BYTES, WALL_MS}
-import src/request::{parse_request, RunRequest}
+import src/request::{parse_request, RunRequest, media_type}
 import src/problem::{Problem}
 import src/render::{render}
 import src/content::{load_pages, render_path, llms_txt, llms_full, sitemap, robots, api_body, read_examples, examples_json, example_json, Pages, Rendered}
@@ -21,6 +21,7 @@ import src/limits::{client_address, cidr_contains?}
 import src/gallery::{Gallery}
 import src/cache_key::{run_id?}
 import src/blocklist::{Blocklist}
+import src/mcp/server::{MCP, server_card, ai_catalog}
 import std/time::{Time}
 import std/file::{File}
 import std/json::{JSON}
@@ -43,6 +44,7 @@ SERVICE = Service.new(
   SpecIndex.new(CONFIG.spec_path, VERSION),
   StdoutSink.new
 )
+MCP_SERVER = MCP.new(SERVICE, CONFIG.base_url, CONFIG.guides_url, OPENAPI_TEXT)
 
 # The body is read by the routes, so a malformed JSON body is answered as a
 # problem document, not by the framework's own message.
@@ -165,6 +167,7 @@ get "/api/v1" do |env|
       json.field("limits", CONFIG.base_url + "/api/v1/limits")
       json.field("versions", CONFIG.base_url + "/api/v1/versions")
       json.field("examples", CONFIG.base_url + "/api/v1/examples")
+      json.field("mcp", CONFIG.base_url + "/mcp")
     end
   end
   send_json(env, body, "public, max-age=300")
@@ -243,6 +246,41 @@ get "/api/v1/examples/:slug" do |env|
     send_problem(env, Problem.new("not-found", "there is no example with that slug"))
   end
 end
+post "/mcp" do |env|
+  origin = env.request.headers["Origin"]?
+  if origin && origin != CONFIG.base_url && origin != CONFIG.guides_url
+    send_problem(env, Problem.new("blocked", "this origin is not allowed"))
+  elsif media_type(env.request.content_type) != "application/json"
+    send_problem(env, Problem.new("unsupported-media-type", "send Content-Type: application/json"))
+  else
+    address = address_for(env)
+    rate_headers(env, address)
+    answer = MCP_SERVER.handle(env.request.body, env.request.headers["MCP-Protocol-Version"]?,
+      env.request.headers["Mcp-Method"]?, env.request.headers["Mcp-Name"]?, address, blocked?(address))
+    rate_headers(env, address)
+    env.response.status_code = answer.status
+    env.response.headers["Retry-After"] = answer.retry_after.to_s if answer.retry_after
+    send_json(env, answer.body, "no-store")
+  end
+end
+
+get "/mcp" do |env|
+  env.response.headers["Allow"] = "POST"
+  send_problem(env, Problem.new("method-not-allowed", "the MCP endpoint takes POST"))
+end
+
+get "/mcp/server-card" do |env|
+  env.response.content_type = "application/mcp-server-card+json"
+  env.response.headers["Cache-Control"] = "public, max-age=300"
+  server_card(CONFIG.base_url)
+end
+
+get "/.well-known/ai-catalog.json" do |env|
+  env.response.content_type = "application/ai-catalog+json"
+  env.response.headers["Cache-Control"] = "public, max-age=300"
+  ai_catalog(CONFIG.base_url)
+end
+
 
 post "/api/v1/run" do |env|
   run_post(env, "run", false)

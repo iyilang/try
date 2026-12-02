@@ -158,6 +158,45 @@
         }
       }
     },
+    "/mcp": {
+      "post": {
+        "tags": ["discovery"],
+        "operationId": "mcp",
+        "summary": "Stateless MCP Streamable HTTP endpoint.",
+        "description": "JSON-RPC requests use the same execution service, client limits and budget as the REST API. Tool failures carry RFC 9457 problems in structuredContent.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object" } } } },
+        "responses": {
+          "200": { "description": "A JSON-RPC result or tool problem.", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "202": { "description": "Notification accepted." },
+          "400": { "description": "Invalid JSON-RPC request or MCP headers." },
+          "403": { "description": "Origin rejected." },
+          "413": { "description": "Request body exceeds the transport limit." },
+          "415": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "get": {
+        "tags": ["discovery"],
+        "operationId": "mcpNoStream",
+        "summary": "MCP does not offer a server-sent events stream.",
+        "responses": { "405": { "$ref": "#/components/responses/Problem" } }
+      }
+    },
+    "/mcp/server-card": {
+      "get": {
+        "tags": ["discovery"],
+        "operationId": "mcpServerCard",
+        "summary": "MCP server card with transport connection details.",
+        "responses": { "200": { "description": "Server card.", "content": { "application/mcp-server-card+json": { "schema": { "type": "object" } } } } }
+      }
+    },
+    "/.well-known/ai-catalog.json": {
+      "get": {
+        "tags": ["discovery"],
+        "operationId": "aiCatalog",
+        "summary": "AI catalog pointing to the MCP server card.",
+        "responses": { "200": { "description": "AI catalog.", "content": { "application/ai-catalog+json": { "schema": { "type": "object" } } } } }
+      }
+    },
     "/health": {
       "get": {
         "tags": ["discovery"],

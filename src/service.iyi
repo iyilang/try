@@ -112,7 +112,7 @@ pub class Service
     if ready.is_a?(RunnerFailure)
       failure = ready.as(RunnerFailure)
       log_outcome(mode, request.source, failure.code, nil, 0_i64, false, 0)
-      return Problem.new(failure.code, failure.detail)
+      return Problem.new(failure.code, failure.detail, failure.code == "runner-unavailable" ? 1 : nil)
     end
     room = @governor.reserve(now, RESERVE_MS)
     unless room.allowed
@@ -137,7 +137,7 @@ pub class Service
       # refunded. Anything else may have started, so the reservation stays.
       @governor.settle(now, RESERVE_MS, 0_i64) if failure.code == "runner-unavailable"
       log_outcome(mode, request.source, failure.code, nil, 0_i64, false, 0)
-      return Problem.new(failure.code, failure.detail)
+      return Problem.new(failure.code, failure.detail, failure.code == "runner-unavailable" ? 1 : nil)
     end
     done = reply.as(RunnerReply)
     recorded = Recorded.new(version, mode, done.phase, done.exit_code, done.signal, done.timed_out,

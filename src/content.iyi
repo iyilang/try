@@ -271,6 +271,11 @@ pub def llms_txt(pages : Pages, base : String, guides_url : String) : String
   out += "- Run a program: `curl -s -X POST " + base + "/api/v1/run -H 'Content-Type: application/json' -d '{\"source\":\"puts 1 + 1\\n\"}'`\n"
   out += "- API description: " + base + "/openapi.json\n"
   out += "- Limits and your current bucket: " + base + "/api/v1/limits\n\n"
+  out += "## MCP\n\n"
+  out += "- Streamable HTTP endpoint: " + base + "/mcp\n"
+  out += "- Tools: list_guides, read_guide, search_guides, run_snippet, explain_error, run, check, format, explain.\n"
+  out += "- [Server card](" + base + "/mcp/server-card): connection details.\n"
+  out += "- [AI catalog](" + base + "/.well-known/ai-catalog.json): server discovery.\n\n"
   out += "## Pages\n\n"
   pages.ordered.each do |page|
     out += "- [" + page.title + "](" + base + markdown_path(page.path) + "): " + page.description + "\n"

@@ -59,7 +59,12 @@ assert problem_status("source-too-large") == 413
 assert problem_status("rate-limited") == 429
 assert problem_status("runner-timeout") == 504
 assert problem_status("made-up-code") == 500
-assert problem_codes.size == 16
+# Every listed code has its own status: only the internal fallback is 500.
+problem_codes.each do |code|
+  assert code == "internal" || problem_status(code) != 500
+end
+assert problem_codes.includes?("guides-unavailable")
+assert problem_status("guides-unavailable") == 503
 p = Problem.new("busy", "the queue is full", 8)
 assert p.status == 503
 assert p.document("https://iyi-try.web.app").includes?("\"type\":\"https://iyi-try.web.app/problems/busy\"")

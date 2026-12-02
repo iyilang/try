@@ -44,6 +44,11 @@ pub def parse_request(content_type : String?, body : String) : RunRequest | Prob
   parsed = JSON.parse?(body)
   fields = parsed ? parsed.as_h? : nil
   return Problem.new("invalid-request", "the body must be a JSON object") if fields.nil?
+  parse_fields(fields)
+end
+
+# Shared by the HTTP API and the already-decoded MCP tool arguments.
+pub def parse_fields(fields : Hash(String, Any)) : RunRequest | Problem
 
   source = str_of(fields, "source")
   return Problem.new("invalid-request", "source is required and must be a string") if source.nil?

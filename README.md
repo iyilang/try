@@ -9,6 +9,7 @@ The try front for iyi: a playground and a JSON API that compile and run iyi prog
 - Pages with Markdown twins: `/`, `/about`, `/api`, `/examples`, `/problems/<code>`. Each page also answers Markdown when `Accept: text/markdown` is sent. The twin is at the same address with `.md`.
 - Discovery: `/llms.txt`, `/llms-full.txt`, `/sitemap.xml`, `/robots.txt`, `/openapi.json`.
 - The run API (`/api/v1`): run, check, format, explain, versions, limits, examples, and stored results for 24 hours. Errors are RFC 9457 problems, each with a type URL that resolves to a page here.
+- MCP (`POST /mcp`): `run_snippet`, `explain_error`, `run`, `check`, `format`, `explain`, `list_guides`, `read_guide`, and `search_guides`. Execution shares the API's limits and sandbox service. The server card is at `/mcp/server-card` and `/.well-known/ai-catalog.json` lists it.
 
 ## Limits and cost
 
@@ -25,6 +26,7 @@ The try front for iyi: a playground and a JSON API that compile and run iyi prog
 iyi test src/limits_test.iyi src/cache_key_test.iyi src/service_test.iyi src/request_test.iyi src/governor_test.iyi src/content_test.iyi
 iyi build try.iyi -o front
 bash tools/route-parity.sh
+node ci/mcp-smoke.mjs ./front
 ```
 
 The Dockerfile compiles the front and checks each example's recorded output against the release compiler.
