@@ -81,6 +81,8 @@ jobs:
           for i in $(seq 30); do curl -sf http://127.0.0.1:18431/health && break; sleep 1; done
       - name: Agent smoke over the sitemap, llms.txt and problem types
         run: node tools/agent-smoke.mjs http://127.0.0.1:18431
+      - name: MCP JSON-RPC smoke, route and schema parity
+        run: node ci/mcp-smoke.mjs ./front
       - name: Refusals never reach the runner
         run: |
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18431/api/v1/run -H 'Content-Type: text/plain' --data 'puts 1')" = 415

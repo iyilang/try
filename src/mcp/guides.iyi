@@ -1,0 +1,212 @@
+module src/mcp/guides
+
+import std/http::{HTTP, Response}
+import std/json::{JSON, Any}
+import std/time::{Time}
+import std/uri::{URI}
+import web/iyi_web/store::{HashStore}
+import src/problem::{Problem}
+import src/jsonx::{str_of, i32_of, array_of}
+
+CACHE_MS = 300000_i64
+
+struct IndexCache
+  getter body : String
+  getter time : Int64
+  def initialize(@body : String, @time : Int64)
+  end
+end
+
+pub class Guides
+  @cache : HashStore(String, IndexCache)
+
+  def initialize(@base : String)
+    @cache = HashStore(String, IndexCache).new
+  end
+
+  def fetch(path : String, accept : String) : String | Problem
+    return unavailable if @base.empty?
+    response = HTTP.request("GET", @base + path, {"Accept" => accept}, "", redirects: 0, timeout_ms: 3000)
+    if response.is_a?(Response)
+      reply = response.as(Response)
+      return reply.body if reply.status == 200
+      return Problem.new("not-found", "the requested guide or section does not exist") if reply.status == 404
+    end
+    unavailable
+  end
+
+  def unavailable : Problem
+    Problem.new("guides-unavailable", "the guides are not available; try again later", 60)
+  end
+
+  def index : String | Problem
+    now = Time.utc.to_unix_ms
+    cached = @cache["index"]?
+    return cached.body if cached && now - cached.time < CACHE_MS
+    body = fetch("/guides.json", "application/json")
+    return body if body.is_a?(Problem)
+    parsed = JSON.parse?(body.as(String))
+    fields = parsed ? parsed.as_h? : nil
+    parts = fields ? array_of(fields, "parts") : nil
+    return unavailable if parts.nil?
+    @cache.update { |items| items["index"] = IndexCache.new(body.as(String), now); nil }
+    body
+  end
+
+  def list : String | Problem
+    body = index
+    return body if body.is_a?(Problem)
+    top = JSON.parse(body.as(String)).as_h
+    parts = array_of(top, "parts").as(Array(Any))
+    JSON.build do |json|
+      json.object do
+        json.field("chapters") do
+          json.array do
+            parts.each do |part|
+              group = part.as_h?
+              next if group.nil?
+              title = str_of(group, "title") || ""
+              (array_of(group, "chapters") || [] of Any).each do |chapter|
+                fields = chapter.as_h?
+                next if fields.nil?
+                slug = str_of(fields, "slug") || ""
+                next unless valid_slug?(slug)
+                json.object do
+                  json.field("slug", slug)
+                  json.field("title", str_of(fields, "title") || "")
+                  json.field("part", title)
+                  json.field("order", i32_of(fields, "order") || 0)
+                  json.field("summary", str_of(fields, "summary") || "")
+                  json.field("url", @base + "/" + slug)
+                  json.field("markdown_url", @base + "/" + slug + ".md")
+                  json.field("spec") { json.raw((fields["spec"]? || JSON.parse("[]")).to_json) }
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  def read(slug : String, section : String?) : String | Problem
+    return Problem.new("invalid-request", "slug must contain lowercase letters, digits and single hyphens") unless valid_slug?(slug)
+    return Problem.new("invalid-request", "section is too long") if section && section.bytesize > 200
+    listing = list
+    return listing if listing.is_a?(Problem)
+    chapters = JSON.parse(listing.as(String))["chapters"].as_a
+    title = nil
+    chapters.each do |chapter|
+      fields = chapter.as_h?
+      next if fields.nil?
+      title = str_of(fields, "title") if str_of(fields, "slug") == slug
+    end
+    return Problem.new("not-found", "there is no guide with that slug") if title.nil?
+    body = fetch("/" + slug + ".md", "text/markdown")
+    return body if body.is_a?(Problem)
+    markdown = body.as(String)
+    if section
+      selected = heading_section(markdown, section)
+      return Problem.new("not-found", "there is no section with that heading id") if selected.nil?
+      markdown = selected
+    end
+    JSON.build do |json|
+      json.object do
+        json.field("slug", slug)
+        json.field("title", title.as(String))
+        json.field("url", @base + "/" + slug + (section ? "#" + section : ""))
+        json.field("markdown", markdown)
+      end
+    end
+  end
+
+  def search(query : String, limit : Int32) : String | Problem
+    return Problem.new("invalid-request", "query must be 1 to 200 characters") if query.strip.empty? || query.size > 200
+    return Problem.new("invalid-request", "limit must be between 1 and 20") if limit < 1 || limit > 20
+    body = fetch("/search?q=" + URI.encode_www_form(query) + "&limit=" + limit.to_s, "application/json")
+    return body if body.is_a?(Problem)
+    parsed = JSON.parse?(body.as(String))
+    top = parsed ? parsed.as_h? : nil
+    results = top ? array_of(top, "results") : nil
+    return unavailable if results.nil?
+    JSON.build do |json|
+      json.object do
+        json.field("results") do
+          json.array do
+            count = 0
+            results.each do |entry|
+              break if count >= limit
+              json.raw(entry.to_json)
+              count += 1
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+pub def valid_slug?(slug : String) : Bool
+  return false if slug.empty? || slug.bytesize > 200 || slug.starts_with?("-") || slug.ends_with?("-") || slug.includes?("--")
+  slug.chars.each do |c|
+    return false unless (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'
+  end
+  true
+end
+
+# Mirrors the guide renderer's heading slug and duplicate-id convention.
+def heading_slug(text : String) : String
+  result = ""
+  dash = false
+  text.chars.each do |c|
+    next if c == '`' || c == '*' || c == '_'
+    if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+      result += c.to_s
+      dash = false
+    elsif c >= 'A' && c <= 'Z'
+      result += (c.ord + 32).chr.to_s
+      dash = false
+    elsif !result.empty? && !dash
+      result += "-"
+      dash = true
+    end
+  end
+  result.ends_with?("-") ? result[0, result.size - 1] : result
+end
+
+pub def heading_section(markdown : String, wanted : String) : String?
+  found = false
+  level_found = 0
+  fence = false
+  lines = [] of String
+  ids = {} of String => Int32
+  markdown.split('\n').each do |line|
+    stripped = line.strip
+    if stripped.starts_with?("```") || stripped.starts_with?("~~~")
+      fence = !fence
+    elsif !fence && stripped.starts_with?("#")
+      level = 0
+      while level < stripped.size && stripped[level] == '#'
+        level += 1
+      end
+      if level < stripped.size && stripped[level] == ' '
+        if found && level <= level_found
+          break
+        end
+        if level > 1
+          text = stripped[level + 1, stripped.size - level - 1].strip
+          slug = heading_slug(text)
+          count = ids[slug]? || 0
+          ids[slug] = count + 1
+          id = count == 0 ? slug : slug + "-" + (count + 1).to_s
+          if id == wanted
+            found = true
+            level_found = level
+          end
+        end
+      end
+    end
+    lines << line if found
+  end
+  found ? lines.join("\n") + "\n" : nil
+end

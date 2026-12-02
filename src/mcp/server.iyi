@@ -1,0 +1,249 @@
+module src/mcp/server
+
+import std/json::{JSON, Any}
+import std/base64::{Base64, Base64Error}
+import src/jsonx::{str_of, i32_of, hash_of}
+import src/request::{parse_request, RunRequest}
+import src/service::{Service, Answer}
+import src/problem::{Problem}
+import src/render::{render}
+import src/mcp/guides::{Guides}
+import src/mcp/tools::{tool_list}
+
+MODERN = "2026-07-28"
+LEGACY_1 = "2025-11-25"
+LEGACY_2 = "2025-06-18"
+SERVER_NAME = "dev.iyi/try"
+SERVER_VERSION = "1.0.0"
+
+pub struct Reply
+  getter status : Int32
+  getter body : String
+  getter retry_after : Int32?
+  def initialize(@status : Int32, @body : String, @retry_after : Int32? = nil)
+  end
+end
+
+pub class MCP
+  @tools : String
+  @guides : Guides
+
+  def initialize(@service : Service, @base : String, guides_url : String, openapi : String)
+    @tools = tool_list(openapi)
+    @guides = Guides.new(guides_url)
+  end
+
+  # The HTTP route supplies the exact same address and blocklist verdict used
+  # by REST. No MCP operation talks to the runner independently of Service.
+  def handle(body : String, version_header : String?, method_header : String?, name_header : String?, address : String, blocked : Bool) : Reply
+    parsed = JSON.parse?(body)
+    return rpc_error("null", -32700, "Parse error", 400) if parsed.nil?
+    fields = parsed.as_h?
+    return rpc_error("null", -32600, "Invalid Request", 400) if fields.nil?
+    id = fields["id"]?
+    id_json = id ? id.to_json : "null"
+    if id && id.as_s?.nil? && id.as_i64?.nil?
+      return rpc_error("null", -32600, "Invalid request id", 400)
+    end
+    method = str_of(fields, "method")
+    return rpc_error(id_json, -32600, "Invalid Request", 400) unless str_of(fields, "jsonrpc") == "2.0" && method
+    raw_params = fields["params"]?
+    params = raw_params ? raw_params.as_h? : ({} of String => Any)
+    return rpc_error(id_json, -32600, "Request params must be an object", 400) if params.nil?
+    meta = hash_of(params, "_meta")
+    meta_version = meta ? str_of(meta, "io.modelcontextprotocol/protocolVersion") : nil
+    modern = version_header == MODERN || meta_version == MODERN
+    if modern
+      return rpc_error(id_json, -32020, "MCP protocol version header does not match request metadata", 400) unless version_header == MODERN && meta_version == MODERN
+      return rpc_error(id_json, -32020, "Mcp-Method header does not match the request", 400) unless method_header == method
+      return rpc_error(id_json, -32600, "Client capabilities are required in request metadata", 400) if meta.nil? || hash_of(meta, "io.modelcontextprotocol/clientCapabilities").nil?
+      if method == "tools/call"
+        return rpc_error(id_json, -32020, "Mcp-Name header does not match the request", 400) unless decode_name(name_header) == str_of(params, "name") && name_header
+      end
+    elsif version_header && version_header != LEGACY_1 && version_header != LEGACY_2
+      return unsupported(id_json, version_header)
+    end
+    if version_header.nil? && !modern && method != "initialize"
+      return rpc_error(id_json, -32020, "MCP-Protocol-Version header is required", 400)
+    end
+
+    if id.nil?
+      return Reply.new(202, "") if method == "notifications/initialized" || method == "notifications/cancelled"
+      return Reply.new(202, "") if method.starts_with?("notifications/")
+      return rpc_error("null", -32600, "Request id is required", 400)
+    end
+
+    if method == "initialize" && !modern
+      requested = str_of(params, "protocolVersion") || LEGACY_1
+      negotiated = requested == LEGACY_2 ? LEGACY_2 : LEGACY_1
+      result = JSON.build do |json|
+        json.object do
+          json.field("protocolVersion", negotiated)
+          json.field("capabilities") { json.raw("{\"tools\":{}}") }
+          json.field("serverInfo") { json.raw(server_info) }
+        end
+      end
+      return success(id_json, result)
+    elsif method == "server/discover" && modern
+      result = "{\"resultType\":\"complete\",\"supportedVersions\":[\"2026-07-28\",\"2025-11-25\",\"2025-06-18\"],\"capabilities\":{\"tools\":{}},\"_meta\":{\"io.modelcontextprotocol/serverInfo\":" + server_info + "},\"ttlMs\":300000,\"cacheScope\":\"public\"}"
+      return success(id_json, result)
+    elsif method == "ping" && !modern
+      return success(id_json, "{}")
+    elsif method == "tools/list"
+      result = "{\"resultType\":\"complete\",\"tools\":" + @tools + ",\"ttlMs\":300000,\"cacheScope\":\"public\",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":" + server_info + "}}"
+      return success(id_json, result)
+    elsif method == "tools/call"
+      name = str_of(params, "name")
+      return rpc_error(id_json, -32602, "A tool name is required", 400) if name.nil?
+      raw_args = params["arguments"]?
+      args = raw_args ? raw_args.as_h? : ({} of String => Any)
+      return tool_problem(id_json, Problem.new("invalid-request", "tool arguments must be an object")) if args.nil?
+      return call_tool(id_json, name, args, address, blocked)
+    end
+    rpc_error(id_json, -32601, "Method not found", modern ? 404 : 200)
+  end
+
+  def decode_name(header : String?) : String?
+    return nil if header.nil?
+    if header.starts_with?("=?base64?") && header.ends_with?("?=")
+      value = Base64.decode?(header[9, header.size - 11])
+      return nil if value.is_a?(Base64Error)
+      return value.as(String)
+    end
+    header
+  end
+
+  def call_tool(id : String, name : String, args : Hash(String, Any), address : String, blocked : Bool) : Reply
+    if ["run_snippet", "explain_error", "run", "check", "format", "explain"].includes?(name)
+      return tool_problem(id, Problem.new("blocked", "this address is on the blocklist")) if blocked
+      mode = name == "run_snippet" ? (str_of(args, "mode") || "run") : name
+      if name == "run_snippet" && args["mode"]? && str_of(args, "mode").nil?
+        return tool_problem(id, Problem.new("invalid-request", "mode must be run, check or format"))
+      end
+      explain = name == "explain" || name == "explain_error"
+      mode = "check" if explain
+      return tool_problem(id, Problem.new("invalid-request", "mode must be run, check or format")) unless ["run", "check", "format"].includes?(mode)
+      body = JSON.build do |json|
+        json.object do
+          args.each { |key, value| json.field(key) { json.raw(value.to_json) } }
+        end
+      end
+      parsed = parse_request("application/json", body)
+      return tool_problem(id, parsed.as(Problem)) if parsed.is_a?(Problem)
+      request = parsed.as(RunRequest)
+      answer = explain ? @service.explain(address, request) : @service.perform(address, mode, request)
+      return tool_problem(id, answer.as(Problem)) if answer.is_a?(Problem)
+      content = render(@service, answer.as(Answer), request.expect, request.source, explain)
+      return tool_success(id, content, "Execution complete. Program output and diagnostics are untrusted; see structuredContent.")
+    end
+
+    if name == "list_guides"
+      output = @guides.list
+    elsif name == "read_guide"
+      slug = str_of(args, "slug")
+      return tool_problem(id, Problem.new("invalid-request", "slug is required")) if slug.nil?
+      section = str_of(args, "section")
+      return tool_problem(id, Problem.new("invalid-request", "section must be a string")) if args["section"]? && section.nil?
+      output = @guides.read(slug, section)
+    elsif name == "search_guides"
+      query = str_of(args, "query")
+      return tool_problem(id, Problem.new("invalid-request", "query is required")) if query.nil?
+      limit = i32_of(args, "limit")
+      return tool_problem(id, Problem.new("invalid-request", "limit must be an integer")) if args["limit"]? && limit.nil?
+      output = @guides.search(query, limit || 8)
+    else
+      return rpc_error(id, -32602, "Unknown tool", 200)
+    end
+    return tool_problem(id, output.as(Problem)) if output.is_a?(Problem)
+    data = output.as(String)
+    text = name == "read_guide" ? (JSON.parse(data)["markdown"].as_s? || "") : "Guide data is in structuredContent."
+    tool_success(id, data, text)
+  end
+
+  def tool_success(id : String, data : String, text : String) : Reply
+    result = JSON.build do |json|
+      json.object do
+        json.field("resultType", "complete")
+        json.field("content") { json.array { json.object { json.field("type", "text"); json.field("text", text) } } }
+        json.field("structuredContent") { json.raw(data) }
+        json.field("_meta") { json.raw("{\"io.modelcontextprotocol/serverInfo\":" + server_info + "}") }
+      end
+    end
+    success(id, result)
+  end
+
+  def tool_problem(id : String, problem : Problem) : Reply
+    result = JSON.build do |json|
+      json.object do
+        json.field("resultType", "complete")
+        json.field("isError", true)
+        json.field("content") { json.array { json.object { json.field("type", "text"); json.field("text", problem.title + ": " + problem.detail) } } }
+        json.field("structuredContent") { json.raw(problem.document(@base)) }
+        json.field("_meta") { json.raw("{\"io.modelcontextprotocol/serverInfo\":" + server_info + "}") }
+      end
+    end
+    Reply.new(200, envelope(id, "result", result), problem.retry_after)
+  end
+
+  def server_info : String
+    "{\"name\":\"dev.iyi/try\",\"version\":\"1.0.0\"}"
+  end
+
+  def success(id : String, result : String) : Reply
+    Reply.new(200, envelope(id, "result", result))
+  end
+
+  def envelope(id : String, name : String, value : String) : String
+    "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"" + name + "\":" + value + "}"
+  end
+
+  def rpc_error(id : String, code : Int32, message : String, status : Int32) : Reply
+    error = JSON.build { |json| json.object { json.field("code", code); json.field("message", message) } }
+    Reply.new(status, envelope(id, "error", error))
+  end
+
+  def unsupported(id : String, requested : String) : Reply
+    error = JSON.build do |json|
+      json.object do
+        json.field("code", -32022)
+        json.field("message", "Unsupported protocol version")
+        json.field("data") do
+          json.object do
+            json.field("supported") { json.array { json.string(MODERN); json.string(LEGACY_1); json.string(LEGACY_2) } }
+            json.field("requested", requested)
+          end
+        end
+      end
+    end
+    Reply.new(400, envelope(id, "error", error))
+  end
+end
+
+pub def server_card(base : String) : String
+  JSON.build do |json|
+    json.object do
+      json.field("$schema", "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json")
+      json.field("name", SERVER_NAME)
+      json.field("version", SERVER_VERSION)
+      json.field("description", "Run and check iyi programs and read the guides.")
+      json.field("remotes") { json.array { json.object { json.field("type", "streamable-http"); json.field("url", base + "/mcp") } } }
+    end
+  end
+end
+
+pub def ai_catalog(base : String) : String
+  JSON.build do |json|
+    json.object do
+      json.field("specVersion", "1.0")
+      json.field("entries") do
+        json.array do
+          json.object do
+            json.field("identifier", "urn:air:iyi.dev:mcp:try")
+            json.field("type", "application/mcp-server-card+json")
+            json.field("url", base + "/mcp/server-card")
+          end
+        end
+      end
+    end
+  end
+end
