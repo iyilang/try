@@ -93,7 +93,10 @@
 /* Instance budget (section 3.3). A child that exceeds one is killed. Its answer
  * has signal SIGKILL and a note in stderr that names the budget. */
 #define BUDGET_TASKS 256L
-#define BUDGET_RSS_KIB (2560L * 1024L)
+/* RSS plus Shmem growth. Within a 2 GiB container, this leaves 512 MiB for
+ * scratch and 384 MiB for supervisor and platform overhead. The reserve is a
+ * budget, not a measurement or a hard quota. */
+#define BUDGET_RSS_KIB (1152L * 1024L)
 #define BUDGET_SCRATCH_BYTES (256ULL << 20)
 #define BUDGET_SCRATCH_INODES 8192ULL
 
