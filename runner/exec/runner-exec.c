@@ -1829,6 +1829,7 @@ static int selftest(void) {
             strerror(errno));
     return 1;
   }
+  fprintf(stderr, "selftest: pidfd reaper probe passed\n");
   if (prepare_scratch() != 0) {
     fprintf(stderr, "selftest: scratch or runtime mounts are not safe: %s\n",
             strerror(errno));

@@ -55,6 +55,9 @@ wait_for "http://127.0.0.1:$port/health" 200
 health=$(curl -s "http://127.0.0.1:$port/health")
 echo "confined health: $health"
 test "$(echo "$health" | jq -r .confined)" = true
+docker logs try-confined 2>&1 | grep -Fq 'selftest: pidfd reaper probe passed' ||
+  { echo "FAIL: boot did not prove pidfd signalling" >&2; exit 1; }
+echo "boot proved pidfd signalling"
 
 # Runtime mounts can override the image's permissions.
 docker exec try-confined sh -c '
