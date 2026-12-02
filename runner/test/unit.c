@@ -504,8 +504,11 @@ static int reaper_fault_case(int fault, int status_fd) {
     if (sentinel == 0) {
       close(life[1]);
       char byte;
-      (void)read(life[0], &byte, 1);
-      _exit(0);
+      ssize_t n;
+      do {
+        n = read(life[0], &byte, 1);
+      } while (n < 0 && errno == EINTR);
+      _exit(n == 0 ? 0 : 1);
     }
     close(life[0]);
     pidfd_open_fault = fault;
@@ -522,7 +525,10 @@ static int reaper_fault_case(int fault, int status_fd) {
     int ok = rc != 0 && reap_failed && numeric_kill_calls == 0 &&
              execute_status == 503 && health_status == 503;
     close(life[1]);
-    waitpid(sentinel, NULL, 0);
+    int sentinel_status = 0;
+    pid_t waited = waitpid(sentinel, &sentinel_status, 0);
+    ok = ok && waited == sentinel && WIFEXITED(sentinel_status) &&
+         WEXITSTATUS(sentinel_status) == 0;
     _exit(ok ? 0 : 1);
   }
   int status = 0;
