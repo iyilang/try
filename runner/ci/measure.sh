@@ -30,6 +30,11 @@ if [ ! -f "$work/samples/cores.iyi" ]; then
   echo "FAIL: the high-memory compiler sample cores.iyi is missing" >&2
   exit 1
 fi
+# The shared-root accounting failure occurred during cores compilation.
+# Exercise that exact path several times while retaining the same success gate.
+if [ "${RUNNER_LAYOUT:-dedicated}" = shared ]; then
+  programs+=("$work/samples/cores.iyi" "$work/samples/cores.iyi" "$work/samples/cores.iyi")
+fi
 
 docker run -d --name try-measure "${run_opts[@]}" -p "$port:9292" "$image" >/dev/null
 for _ in $(seq 120); do
