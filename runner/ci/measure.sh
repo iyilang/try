@@ -53,6 +53,7 @@ for f in "${programs[@]}"; do
       "$work/current-answer.json" >/dev/null; then
       echo "FAIL: representative std/http program did not compile and run" >&2
       cat "$work/current-answer.json" >&2
+      docker logs try-measure >&2 2>&1 || true
       exit 1
     fi
     echo "measure: representative std/http program compiled and ran"
@@ -60,6 +61,7 @@ for f in "${programs[@]}"; do
     if ! jq -e '.phase == "run"' "$work/current-answer.json" >/dev/null; then
       echo "FAIL: the high-memory cores sample did not compile" >&2
       cat "$work/current-answer.json" >&2
+      docker logs try-measure >&2 2>&1 || true
       exit 1
     fi
     echo "measure: high-memory cores sample compiled"
