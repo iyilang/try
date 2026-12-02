@@ -521,8 +521,8 @@ static const char *scratch_failure_step = "unknown";
 
 /* Count one run by descriptor, without following symlinks. Each name counts
  * as an entry. Hard links count bytes more than once, conservatively. Stop once
- * a limit is exceeded. An entry that cannot be inspected makes the sample
- * unreadable, including when a name changes during the walk. fd is consumed. */
+ * a limit is exceeded. A name confirmed gone by fstatat is skipped; every
+ * other failure makes the sample unreadable. fd is consumed. */
 static int scratch_tree(int fd, unsigned int depth, unsigned long long *bytes,
                         unsigned long long *inodes) {
   if (depth >= 1024) {
@@ -554,6 +554,8 @@ static int scratch_tree(int fd, unsigned int depth, unsigned long long *bytes,
       continue;
     struct stat st;
     if (fstatat(dirfd(dir), entry->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+      if (errno == ENOENT)
+        continue;
       scratch_failure_step = "fstatat";
       result = -1;
       break;
@@ -603,8 +605,8 @@ static int scratch_usage(const char *dir,
                          const struct scratch_baseline *baseline,
                          unsigned long long *bytes,
                          unsigned long long *inodes) {
-  /* Compiler temporaries can disappear between readdir and fstatat. Retry the
-   * whole sample only for that race; never accept a partial tree. */
+  /* A directory can disappear between fstatat and openat. Retry the whole
+   * sample only for that race; never accept an unreadable partial tree. */
   int complete = 0;
   for (int attempt = 0; attempt < 4; attempt++) {
     scratch_failure_step = "open run directory";

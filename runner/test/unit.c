@@ -3,9 +3,64 @@
  * checks exercise the code the image ships. runner/ci/unit.sh builds this with
  * AddressSanitizer and UBSan, and a failed check exits non-zero. */
 
+#define _GNU_SOURCE
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static int scan_fault;
+static int scan_fault_seen;
+static int probe_fstatat(int fd, const char *name, struct stat *st, int flags) {
+  if (strcmp(name, "vanish") == 0 && scan_fault) {
+    int fault = scan_fault;
+    scan_fault = 0;
+    scan_fault_seen++;
+    if (fault == ENOENT && unlinkat(fd, name, 0) != 0)
+      return -1;
+    errno = fault;
+    return -1;
+  }
+  return fstatat(fd, name, st, flags);
+}
+static struct dirent *probe_readdir(DIR *dir) {
+  if (scan_fault == -1) {
+    scan_fault = 0;
+    scan_fault_seen++;
+    errno = EIO;
+    return NULL;
+  }
+  return readdir(dir);
+}
+static int probe_open(const char *path, int flags, ...) {
+  if ((flags & O_CREAT) != 0) {
+    va_list args;
+    va_start(args, flags);
+    mode_t mode = (mode_t)va_arg(args, int);
+    va_end(args);
+    return open(path, flags, mode);
+  }
+  if (scan_fault == -2) {
+    scan_fault = 0;
+    scan_fault_seen++;
+    errno = EACCES;
+    return -1;
+  }
+  return open(path, flags);
+}
+
+#define fstatat probe_fstatat
+#define readdir probe_readdir
+#define open probe_open
 #define main runner_exec_main
 #include "../exec/runner-exec.c"
 #undef main
+#undef open
+#undef readdir
+#undef fstatat
 
 #include <sys/stat.h>
 
@@ -349,6 +404,51 @@ static void test_scratch_tree(void) {
   int rc = fd < 0 ? -1 : scratch_tree(fd, 0, &bytes, &inodes);
   CHECK(rc == 0 && inodes == 3 && bytes >= 8 && bytes <= BUDGET_SCRATCH_BYTES,
         "scratch counts names without following a symlink outside the run");
+  char vanished[512];
+  snprintf(vanished, sizeof vanished, "%s/vanish", root);
+  write_file(vanished, "temporary", 0600);
+  bytes = inodes = 0;
+  scan_fault = ENOENT;
+  scan_fault_seen = 0;
+  fd = open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  rc = fd < 0 ? -1 : scratch_tree(fd, 0, &bytes, &inodes);
+  CHECK(rc == 0 && scan_fault_seen == 1 && inodes == 3,
+        "a file removed between readdir and fstatat is skipped");
+
+  write_file(vanished, "temporary", 0600);
+  bytes = inodes = 0;
+  scan_fault = EACCES;
+  scan_fault_seen = 0;
+  fd = open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  rc = fd < 0 ? -1 : scratch_tree(fd, 0, &bytes, &inodes);
+  CHECK(rc == -1 && errno == EACCES && scan_fault_seen == 1,
+        "a scratch fstatat permission error fails closed");
+
+  bytes = inodes = 0;
+  scan_fault = EIO;
+  scan_fault_seen = 0;
+  fd = open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  rc = fd < 0 ? -1 : scratch_tree(fd, 0, &bytes, &inodes);
+  CHECK(rc == -1 && errno == EIO && scan_fault_seen == 1,
+        "a scratch fstatat I/O error fails closed");
+
+  bytes = inodes = 0;
+  scan_fault = -1;
+  scan_fault_seen = 0;
+  fd = open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  rc = fd < 0 ? -1 : scratch_tree(fd, 0, &bytes, &inodes);
+  CHECK(rc == -1 && errno == EIO && scan_fault_seen == 1,
+        "a scratch directory iteration error fails closed");
+
+  struct scratch_baseline baseline;
+  CHECK(filesystem_usage(root, &baseline) == 0,
+        "measure the scratch backing filesystem");
+  scan_fault = -2;
+  scan_fault_seen = 0;
+  rc = scratch_usage(root, &baseline, &bytes, &inodes);
+  CHECK(rc == -1 && errno == EACCES && scan_fault_seen == 1,
+        "a scratch root-open error fails closed");
+  unlink(vanished);
   fd = open(file, O_WRONLY | O_CLOEXEC);
   CHECK(fd >= 0 && ftruncate(fd, (off_t)BUDGET_SCRATCH_BYTES + 1) == 0,
         "create an over-budget sparse file in the run");
