@@ -136,7 +136,17 @@ pub class Guides
             count = 0
             results.each do |entry|
               break if count >= limit
-              json.raw(entry.to_json)
+              fields = entry.as_h?
+              next if fields.nil?
+              url = str_of(fields, "url") || ""
+              url = @base + url if url.starts_with?("/")
+              json.object do
+                json.field("slug", str_of(fields, "slug") || "")
+                json.field("title", str_of(fields, "title") || "")
+                json.field("heading", str_of(fields, "heading") || "")
+                json.field("url", url)
+                json.field("snippet", str_of(fields, "snippet") || "")
+              end
               count += 1
             end
           end

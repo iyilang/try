@@ -46,7 +46,7 @@ const guides = await server((req, res) => {
   if (url.pathname === '/first-program.md') { res.writeHead(200, { 'Content-Type': 'text/markdown' }); return res.end('# First program\n\nIntroduction.\n\n## Output\n\nThe result.\n\n## Next\n\nContinue.\n'); }
   if (url.pathname === '/search') {
     lastGuideLimit = url.searchParams.get('limit');
-    const results = Array.from({ length: Number(lastGuideLimit) }, (_, n) => ({ slug: 'first-program', title: 'First program', heading: 'Output', url: `${guides}/first-program#output`, snippet: `The result ${n}.` }));
+    const results = Array.from({ length: Number(lastGuideLimit) }, (_, n) => ({ slug: 'first-program', title: 'First program', heading: 'Output', url: '/first-program#output', snippet: `The result ${n}.` }));
     return json(res, 200, { results });
   }
   json(res, 404, { error: 'not found' });
@@ -169,6 +169,7 @@ try {
   assert.doesNotMatch(result.body.result.structuredContent.markdown, /Continue/);
   result = await call(base, 'search_guides', { query: 'output', limit: 3 });
   assert.equal(result.body.result.structuredContent.results[0].heading, 'Output');
+  assert.equal(result.body.result.structuredContent.results[0].url, guides + '/first-program#output');
   assert.equal(lastGuideLimit, '3');
   assert.equal(result.body.result.structuredContent.results.length, 3);
   result = await call(base, 'search_guides', { query: 'output', limit: 20 });
