@@ -174,6 +174,11 @@ try {
   result = await call(base, 'search_guides', { query: 'output', limit: 20 });
   assert.equal(lastGuideLimit, '20');
   assert.equal(result.body.result.structuredContent.results.length, 20);
+  result = await call(base, 'search_guides', { query: 'output' });
+  assert.equal(lastGuideLimit, '8');
+  assert.equal(result.body.result.structuredContent.results.length, 8);
+  result = await call(base, 'search_guides', { query: 'output', limit: 21 });
+  assert.equal(result.body.result.structuredContent.status, 400);
   const beforeInvalidGuide = guidesCalls;
   result = await call(base, 'read_guide', { slug: '../secret' });
   assert.equal(result.body.result.isError, true);
@@ -234,6 +239,10 @@ try {
   const noGuides = await startFront({ GUIDES_URL: '' });
   result = await call(noGuides, 'list_guides', {});
   assert.equal(result.body.result.isError, true);
+  assert.match(result.body.result.structuredContent.type, /guides-unavailable$/);
+  const missingGuides = await startFront({ GUIDES_URL: guides + '/missing' });
+  result = await call(missingGuides, 'list_guides', {});
+  assert.equal(result.body.result.structuredContent.status, 503);
   assert.match(result.body.result.structuredContent.type, /guides-unavailable$/);
   console.log(`MCP smoke passed: ${names.length} tools, shared REST limits, budget, blocklist, byte limits, schema parity, guide fixtures and both protocol eras`);
 } finally {
