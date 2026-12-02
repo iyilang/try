@@ -179,6 +179,10 @@ try {
   assert.equal(result.body.result.structuredContent.results.length, 8);
   result = await call(base, 'search_guides', { query: 'output', limit: 21 });
   assert.equal(result.body.result.structuredContent.status, 400);
+  result = await call(base, 'list_guides', { unexpected: true });
+  assert.equal(result.body.result.structuredContent.status, 400);
+  result = await call(base, 'search_guides', { query: 'output', unknown: true });
+  assert.equal(result.body.result.structuredContent.status, 400);
   const beforeInvalidGuide = guidesCalls;
   result = await call(base, 'read_guide', { slug: '../secret' });
   assert.equal(result.body.result.isError, true);

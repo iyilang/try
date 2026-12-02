@@ -3,7 +3,7 @@ module src/mcp/server
 import std/json::{JSON, Any}
 import std/base64::{Base64, Base64Error}
 import src/jsonx::{str_of, i32_of, hash_of}
-import src/request::{parse_request, RunRequest}
+import src/request::{parse_fields, RunRequest}
 import src/service::{Service, Answer}
 import src/problem::{Problem}
 import src/render::{render}
@@ -123,12 +123,7 @@ pub class MCP
       explain = name == "explain" || name == "explain_error"
       mode = "check" if explain
       return tool_problem(id, Problem.new("invalid-request", "mode must be run, check or format")) unless ["run", "check", "format"].includes?(mode)
-      body = JSON.build do |json|
-        json.object do
-          args.each { |key, value| json.field(key) { json.raw(value.to_json) } }
-        end
-      end
-      parsed = parse_request("application/json", body)
+      parsed = parse_fields(args)
       return tool_problem(id, parsed.as(Problem)) if parsed.is_a?(Problem)
       request = parsed.as(RunRequest)
       answer = explain ? @service.explain(address, request) : @service.perform(address, mode, request)
@@ -138,14 +133,21 @@ pub class MCP
     end
 
     if name == "list_guides"
+      return tool_problem(id, Problem.new("invalid-request", "list_guides takes no arguments")) unless args.empty?
       output = @guides.list
     elsif name == "read_guide"
+      args.each do |key, value|
+        return tool_problem(id, Problem.new("invalid-request", "unexpected read_guide argument")) unless ["slug", "section"].includes?(key)
+      end
       slug = str_of(args, "slug")
       return tool_problem(id, Problem.new("invalid-request", "slug is required")) if slug.nil?
       section = str_of(args, "section")
       return tool_problem(id, Problem.new("invalid-request", "section must be a string")) if args["section"]? && section.nil?
       output = @guides.read(slug, section)
     elsif name == "search_guides"
+      args.each do |key, value|
+        return tool_problem(id, Problem.new("invalid-request", "unexpected search_guides argument")) unless ["query", "limit"].includes?(key)
+      end
       query = str_of(args, "query")
       return tool_problem(id, Problem.new("invalid-request", "query is required")) if query.nil?
       limit = i32_of(args, "limit")
