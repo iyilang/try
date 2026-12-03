@@ -1,0 +1,11 @@
+# The parent holds 700 MiB, built in 1 MiB appends so no second copy is made. A
+# child then writes every page, so each page it dirties is a new physical copy.
+# Each process alone is under the 1152 MiB budget; together they are about 1400
+# MiB of physical memory. Expected: SIGKILL, timed_out false, and the memory
+# budget note in stderr.
+@[Unsafe("confinement probe")]
+lib LibBombCowMemory
+  fun system(command : UInt8*) : Int32
+end
+
+LibBombCowMemory.system("perl -e '$|=1; my $x = q(); $x .= \"a\" x (1024 * 1024) for 1 .. 700; print \"COW-PARENT-ALLOCATED\\n\"; my $p = fork(); die \"fork failed: $!\" unless defined $p; if (!$p) { print \"COW-CHILD-STARTED\\n\"; for (my $i = 0; $i < length($x); $i += 4096) { substr($x, $i, 1) = \"b\"; } sleep 30; exit 0; } waitpid($p, 0);'".to_unsafe)

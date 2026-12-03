@@ -647,6 +647,23 @@ static void test_pidfd_reaper(void) {
   guard_numeric_kill = 0;
 }
 
+static int resolve_cgroup(const char *membership, const char *mounts,
+                          char *location, int *version) {
+  FILE *groups = fmemopen((void *)membership, strlen(membership), "r");
+  FILE *mountinfo = fmemopen((void *)mounts, strlen(mounts), "r");
+  if (!groups || !mountinfo) {
+    if (groups)
+      fclose(groups);
+    if (mountinfo)
+      fclose(mountinfo);
+    return -1;
+  }
+  int result = cgroup_location(groups, mountinfo, location, PATH_MAX, version);
+  fclose(groups);
+  fclose(mountinfo);
+  return result;
+}
+
 static void test_budget(void) {
   struct census c;
   memset(&c, 0, sizeof c);
@@ -654,25 +671,79 @@ static void test_budget(void) {
   CHECK(memory_verdict(&c, 0) == OVER_TASKS,
         "more submission threads than the budget is a breach");
   memset(&c, 0, sizeof c);
-  CHECK(memory_verdict(&c, BUDGET_RSS_KIB + 1) == OVER_MEMORY,
-        "memory-backed file growth counts against the memory budget");
-  /* This boundary is independent of the implementation constant: the worker
-   * must stop before consuming the instance's scratch and headroom reserve. */
-  memset(&c, 0, sizeof c);
-  c.rss_kib = 1152L * 1024L;
-  CHECK(memory_verdict(&c, 0) == OVER_NONE,
-        "1152 MiB of aggregate resident memory is within the worker budget");
-  CHECK(memory_verdict(&c, 1) == OVER_MEMORY,
-        "aggregate resident memory above 1152 MiB exceeds the worker budget");
-  c.rss_kib = 1024L * 1024L;
-  CHECK(memory_verdict(&c, 128L * 1024L) == OVER_NONE,
-        "RSS and Shmem together at 1152 MiB are within the worker budget");
-  CHECK(memory_verdict(&c, 128L * 1024L + 1) == OVER_MEMORY,
-        "RSS and Shmem together above 1152 MiB exceed the worker budget");
-  memset(&c, 0, sizeof c);
+  /* A fork may multiply VmRSS without increasing the charged physical pages. */
+  c.rss_kib = 3 * 350L * 1024L;
+  CHECK(memory_verdict(&c, 350ULL << 20) == OVER_NONE,
+        "shared fork pages are not charged once for every process");
+  CHECK(memory_verdict(&c, 1152ULL << 20) == OVER_NONE,
+        "1152 MiB of charged memory is within the budget");
+  CHECK(memory_verdict(&c, (1152ULL << 20) + 1) == OVER_MEMORY,
+        "charged memory above 1152 MiB exceeds the budget");
   c.broken = 1;
   CHECK(memory_verdict(&c, 0) == OVER_UNREADABLE,
         "an unreadable census is a breach");
+
+  const char *v1_group = "3:cpu:/container0\n2:memory:/container0\n";
+  const char *v1_mount = "29 24 0:26 /container0 /sys/fs/cgroup/memory "
+                         "rw,nosuid,nodev,noexec - cgroup cgroup rw,memory\n";
+  const char *v2_group = "0::/\n";
+  const char *v2_mount = "30 24 0:27 / /sys/fs/cgroup rw,nosuid,nodev,noexec "
+                         "- cgroup2 cgroup rw\n";
+  char location[PATH_MAX];
+  int version = 0;
+  CHECK(resolve_cgroup(v1_group, v1_mount, location, &version) == 0 &&
+            version == 1 && strcmp(location, "/sys/fs/cgroup/memory") == 0,
+        "the Gen1 v1 memory group resolves to its own mount");
+  CHECK(resolve_cgroup(v2_group, v2_mount, location, &version) == 0 &&
+            version == 2 && strcmp(location, "/sys/fs/cgroup") == 0,
+        "the unified v2 memory group resolves to its own mount");
+  CHECK(resolve_cgroup("3:cpu:/container0\n", v1_mount, location, &version) !=
+            0,
+        "a missing memory controller is refused");
+  CHECK(resolve_cgroup("2:memory:/other\n", v1_mount, location, &version) != 0,
+        "a mount for a different group is refused");
+  CHECK(resolve_cgroup("2:memory:/container0\n1:memory:/container0\n", v1_mount,
+                       location, &version) != 0,
+        "ambiguous memory hierarchies are refused");
+  CHECK(resolve_cgroup(v1_group,
+                       "29 24 0:26 /container0 /sys/fs/cgroup/memory rw - "
+                       "cgroup cgroup rw,memory\n"
+                       "30 24 0:27 /container0 /other rw - cgroup cgroup "
+                       "rw,memory\n",
+                       location, &version) != 0,
+        "ambiguous mounts are refused");
+
+  char path[] = "/tmp/runner-memory-unit-XXXXXX";
+  int fd = mkstemp(path);
+  CHECK(fd >= 0, "temporary memory counter");
+  if (fd >= 0) {
+    unlink(path);
+    int previous = memory_usage_fd;
+    memory_usage_fd = fd;
+    uint64_t bytes = 0;
+    CHECK(write(fd, "1207959552\n", 11) == 11 && memory_usage(&bytes) == 0 &&
+              bytes == (1152ULL << 20),
+          "memory counter reads the exact byte charge");
+    CHECK(ftruncate(fd, 0) == 0 && lseek(fd, 0, SEEK_SET) == 0 &&
+              write(fd, "-1\n", 3) == 3 && memory_usage(&bytes) != 0,
+          "negative counter values are refused");
+    CHECK(ftruncate(fd, 0) == 0 && lseek(fd, 0, SEEK_SET) == 0 &&
+              write(fd, "18446744073709551616\n", 21) == 21 &&
+              memory_usage(&bytes) != 0,
+          "overflowing counter values are refused");
+    CHECK(ftruncate(fd, 0) == 0 && lseek(fd, 0, SEEK_SET) == 0 &&
+              write(fd, "123x\n", 5) == 5 && memory_usage(&bytes) != 0,
+          "a malformed counter is refused");
+    CHECK(ftruncate(fd, 0) == 0 && lseek(fd, 0, SEEK_SET) == 0 &&
+              write(fd, "1048576\n", 8) == 8 && memory_settled() == 1,
+          "a counter within budget is settled at once");
+    CHECK(ftruncate(fd, 0) == 0 && lseek(fd, 0, SEEK_SET) == 0 &&
+              write(fd, "1207959553\n", 11) == 11 && memory_settled() == 0,
+          "a counter above budget that does not fall retires the instance");
+    close(fd);
+    CHECK(memory_usage(&bytes) != 0, "an unreadable counter is refused");
+    memory_usage_fd = previous;
+  }
 }
 
 static void test_scratch_tree(void) {

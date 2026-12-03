@@ -47,6 +47,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <limits.h>
+#include <linux/magic.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <pwd.h>
@@ -63,6 +65,7 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/types.h>
+#include <sys/vfs.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -94,10 +97,16 @@
 /* Instance budget (section 3.3). A child that exceeds one is killed. Its answer
  * has signal SIGKILL and a note in stderr that names the budget. */
 #define BUDGET_TASKS 256L
-/* RSS plus Shmem growth. Within a 2 GiB container, this leaves 512 MiB for
- * scratch and 384 MiB for supervisor and platform overhead. The reserve is a
- * budget, not a measurement or a hard quota. */
-#define BUDGET_RSS_KIB (1152L * 1024L)
+/* Charged memory of the whole instance, as its cgroup counts it: anonymous
+ * pages, file cache and tmpfs, each once however many processes touched them.
+ * It includes the small supervisor and memory freed but not yet released. That
+ * is conservative against the 2 GiB platform limit, and it replaces the sum of
+ * per-process resident sets, which counted copy-on-write pages once per
+ * process. */
+#define BUDGET_MEMORY_BYTES (1152ULL << 20)
+/* How long a request waits for charged memory to fall back within budget,
+ * polled every 100 ms. */
+#define SETTLE_POLLS 50
 #define BUDGET_SCRATCH_BYTES (256ULL << 20)
 #define BUDGET_SCRATCH_INODES 8192ULL
 
@@ -215,14 +224,13 @@ static void strip_prefix_all(struct buf *b, const char *prefix) {
  * nothing about the tasks it missed. */
 struct census {
   long tasks;   /* threads and processes of SUBMIT_UID */
-  long rss_kib; /* VmRSS of those tasks */
+  long rss_kib; /* VmRSS of those tasks: diagnostic only, it double-counts
+                   shared pages */
   int broken;
 };
 
-/* Shmem at boot. Its growth since then is the learner's memory-backed files:
- * tmpfs, shm and memfd. /proc/meminfo is host-wide inside a container, so only
- * the growth is counted. */
-static long shmem_base_kib = 0;
+/* An open descriptor to this container's cgroup memory counter. */
+static int memory_usage_fd = -1;
 static int memory_diagnostic_remaining = 0;
 
 #ifndef SYS_pidfd_open
@@ -492,36 +500,348 @@ static struct census scan_census(const char *proc, int kill_them) {
   return c;
 }
 
-/* Shmem in KiB from /proc/meminfo. *ok is 0 when the figure cannot be read. */
-static long read_shmem_kib(int *ok) {
-  *ok = 0;
-  FILE *f = fopen("/proc/meminfo", "r");
-  if (!f)
-    return 0;
-  char line[256];
-  long kib = -1;
-  while (fgets(line, sizeof line, f)) {
-    if (strncmp(line, "Shmem:", 6) == 0)
-      kib = strtol(line + 6, NULL, 10);
+/* Find the memory cgroup containing the supervisor. The visible cgroup root
+ * must be exactly our group, not an ancestor or a subtree: otherwise its
+ * counter may include unrelated work or omit part of this container. */
+static int csv_has(const char *list, const char *name) {
+  size_t n = strlen(name);
+  while (*list) {
+    const char *end = strchr(list, ',');
+    size_t len = end ? (size_t)(end - list) : strlen(list);
+    if (len == n && memcmp(list, name, n) == 0)
+      return 1;
+    if (!end)
+      break;
+    list = end + 1;
   }
-  int bad = ferror(f);
-  fclose(f);
-  if (bad || kib < 0)
-    return 0;
-  *ok = 1;
-  return kib;
+  return 0;
 }
 
-/* The task and memory verdict for one census. file_kib is the growth of
- * memory-backed files in KiB. An unreadable census is a breach. */
-static int memory_verdict(const struct census *c, long long file_kib) {
+static int cgroup_location(FILE *membership, FILE *mounts, char *location,
+                           size_t location_cap, int *version) {
+  char line[8192], group[PATH_MAX] = "";
+  int v1 = 0, v2 = 0;
+  while (fgets(line, sizeof line, membership)) {
+    if (!strchr(line, '\n') && !feof(membership))
+      goto bad;
+    char *first = strchr(line, ':');
+    char *second = first ? strchr(first + 1, ':') : NULL;
+    if (!first || !second)
+      goto bad;
+    *first = *second = '\0';
+    char *path = second + 1;
+    path[strcspn(path, "\r\n")] = '\0';
+    int is_v1 = csv_has(first + 1, "memory");
+    int is_v2 = strcmp(line, "0") == 0 && first[1] == '\0';
+    if (!is_v1 && !is_v2)
+      continue;
+    if ((is_v1 && v1++) || (is_v2 && v2++) || path[0] != '/' ||
+        strchr(path, '\\') || strlen(path) >= sizeof group)
+      goto bad;
+    /* A v1 memory controller takes precedence on a hybrid hierarchy. */
+    if (is_v1 || !v1)
+      strcpy(group, path);
+  }
+  if (ferror(membership) || (!v1 && !v2))
+    goto bad;
+  *version = v1 ? 1 : 2;
+
+  int found = 0;
+  while (fgets(line, sizeof line, mounts)) {
+    if (!strchr(line, '\n') && !feof(mounts))
+      goto bad;
+    char *separator = strstr(line, " - ");
+    if (!separator)
+      goto bad;
+    char type[32], source[256], options[1024];
+    if (sscanf(separator + 3, "%31s %255s %1023s", type, source, options) != 3)
+      goto bad;
+    if ((*version == 1 &&
+         (strcmp(type, "cgroup") != 0 || !csv_has(options, "memory"))) ||
+        (*version == 2 && strcmp(type, "cgroup2") != 0))
+      continue;
+    unsigned int id, parent;
+    char device[32], root[4096], point[4096];
+    if (sscanf(line, "%u %u %31s %4095s %4095s", &id, &parent, device, root,
+               point) != 5)
+      goto bad;
+    if (strcmp(root, group) != 0)
+      continue;
+    if (found++ || point[0] != '/' || strchr(point, '\\') ||
+        strlen(point) >= location_cap)
+      goto bad;
+    strcpy(location, point);
+  }
+  if (ferror(mounts) || found != 1)
+    goto bad;
+  return 0;
+bad:
+  errno = EINVAL;
+  return -1;
+}
+
+static int cgroup_control_locked(int dirfd, const char *name, int required) {
+  struct stat st;
+  if (fstatat(dirfd, name, &st, AT_SYMLINK_NOFOLLOW) != 0)
+    return !required && errno == ENOENT ? 0 : -1;
+  if (!S_ISREG(st.st_mode) || st.st_uid != 0 || (st.st_mode & 022)) {
+    errno = EPERM;
+    return -1;
+  }
+  return 0;
+}
+
+/* The learner must not be able to move into another cgroup. A child cgroup
+ * would also make v1 hierarchy settings relevant, so refuse one rather than
+ * guessing whether the parent's counter includes it. */
+static int cgroup_directory_locked(int dirfd, int version) {
+  struct stat st;
+  if (fstat(dirfd, &st) != 0)
+    return -1;
+  if (!S_ISDIR(st.st_mode) || st.st_uid != 0 || (st.st_mode & 022) ||
+      cgroup_control_locked(dirfd, "cgroup.procs", 1) != 0 ||
+      cgroup_control_locked(dirfd, version == 1 ? "tasks" : "cgroup.threads",
+                            version == 1) != 0) {
+    errno = EPERM;
+    return -1;
+  }
+  int copy = dup(dirfd);
+  DIR *dir = copy >= 0 ? fdopendir(copy) : NULL;
+  if (!dir) {
+    if (copy >= 0)
+      close(copy);
+    return -1;
+  }
+  int rc = 0;
+  struct dirent *entry;
+  errno = 0;
+  while ((entry = readdir(dir))) {
+    if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
+      continue;
+    if (fstatat(dirfd, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0 ||
+        S_ISDIR(st.st_mode) || S_ISLNK(st.st_mode)) {
+      rc = -1;
+      break;
+    }
+    errno = 0;
+  }
+  if (errno)
+    rc = -1;
+  int saved = errno;
+  closedir(dir);
+  if (rc) {
+    errno = saved ? saved : EPERM;
+    return -1;
+  }
+  return 0;
+}
+
+/* An absolute cgroup charge includes anonymous memory, charged file cache and
+ * tmpfs once each. In particular, forked mappings are not summed per process.
+ * It also conservatively includes the supervisor and retained cached pages. */
+static int memory_source_init(void) {
+  FILE *membership = fopen("/proc/self/cgroup", "r");
+  FILE *mounts = fopen("/proc/self/mountinfo", "r");
+  char location[PATH_MAX];
+  int version = 0;
+  if (!membership || !mounts ||
+      cgroup_location(membership, mounts, location, sizeof location,
+                      &version)) {
+    int saved = errno;
+    if (membership)
+      fclose(membership);
+    if (mounts)
+      fclose(mounts);
+    errno = saved;
+    return -1;
+  }
+  fclose(membership);
+  fclose(mounts);
+  int dirfd = open(location, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+  if (dirfd < 0)
+    return -1;
+  struct statfs fs;
+  int fd = -1;
+  if (fstatfs(dirfd, &fs) != 0)
+    goto out;
+  if ((unsigned long)fs.f_type != (unsigned long)(version == 1
+                                                      ? CGROUP_SUPER_MAGIC
+                                                      : CGROUP2_SUPER_MAGIC)) {
+    errno = ENODEV;
+    goto out;
+  }
+  if (cgroup_directory_locked(dirfd, version) != 0 ||
+      cgroup_control_locked(
+          dirfd, version == 1 ? "memory.usage_in_bytes" : "memory.current",
+          1) != 0)
+    goto out;
+  fd = openat(dirfd, version == 1 ? "memory.usage_in_bytes" : "memory.current",
+              O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+out: {
+  int saved = errno;
+  close(dirfd);
+  errno = saved;
+}
+  if (fd < 0)
+    return -1;
+  memory_usage_fd = fd;
+  return 0;
+}
+
+static int memory_usage(uint64_t *bytes) {
+  char text[64];
+  if (memory_usage_fd < 0) {
+    errno = EBADF;
+    return -1;
+  }
+  if (lseek(memory_usage_fd, 0, SEEK_SET) < 0)
+    return -1;
+  ssize_t n;
+  do {
+    n = read(memory_usage_fd, text, sizeof text - 1);
+  } while (n < 0 && errno == EINTR);
+  if (n <= 0 || (size_t)n == sizeof text - 1) {
+    errno = EIO;
+    return -1;
+  }
+  text[n] = '\0';
+  if (text[0] < '0' || text[0] > '9') {
+    errno = EINVAL;
+    return -1;
+  }
+  char *end;
+  errno = 0;
+  unsigned long long value = strtoull(text, &end, 10);
+  if (errno || (*end != '\0' && strcmp(end, "\n") != 0)) {
+    errno = EINVAL;
+    return -1;
+  }
+  *bytes = value;
+  return 0;
+}
+
+static int memory_verdict(const struct census *c, uint64_t memory_bytes) {
   if (c->broken)
     return OVER_UNREADABLE;
   if (c->tasks > BUDGET_TASKS)
     return OVER_TASKS;
-  if ((long long)c->rss_kib + file_kib > BUDGET_RSS_KIB) /* census:memory */
+  if (memory_bytes > BUDGET_MEMORY_BYTES) /* census:memory */
     return OVER_MEMORY;
   return OVER_NONE;
+}
+
+/* Writes all of buf to fd, retrying short writes and EINTR. */
+static int write_all(int fd, const char *buf, size_t len) {
+  while (len > 0) {
+    ssize_t n = write(fd, buf, len);
+    if (n < 0 && errno == EINTR)
+      continue;
+    if (n <= 0)
+      return -1;
+    buf += n;
+    len -= (size_t)n;
+  }
+  return 0;
+}
+
+static int grew_at_least(uint64_t before, uint64_t after, uint64_t want) {
+  return after >= before && after - before >= want;
+}
+
+/* Proves the counter sees each way a learner can hold memory: anonymous pages,
+ * a file in the scratch tree, and a memfd. Every step keeps its memory until
+ * the proof ends, so pages freed by an earlier step cannot be reused to hide a
+ * step that was not charged. A kernel without memfd_create gives the learner no
+ * memfd either. Any other failure means the counter cannot bound the learner.
+ */
+static int memory_accounting_proof(const char *dir) {
+  enum { STEP = 32 << 20, FLOOR = STEP - STEP / 8 };
+  static char chunk[1 << 20];
+  char path[512];
+  char *block = NULL;
+  int file = -1, mfd = -1, created = 0, ok = 0;
+  uint64_t before = 0, after = 0;
+
+  memset(chunk, 0x5a, sizeof chunk);
+  if (snprintf(path, sizeof path, "%s/memory-proof", dir) >= (int)sizeof path) {
+    errno = ENAMETOOLONG;
+    return -1;
+  }
+  do {
+    if (memory_usage(&before) != 0)
+      break;
+    block = malloc(STEP);
+    if (!block)
+      break;
+    memset(block, 0x5a, STEP);
+    if (memory_usage(&after) != 0 || !grew_at_least(before, after, FLOOR)) {
+      errno = EIO;
+      break;
+    }
+
+    file = open(path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (file < 0)
+      break;
+    created = 1;
+    int wrote = memory_usage(&before) == 0;
+    for (size_t done = 0; wrote && done < (size_t)STEP; done += sizeof chunk)
+      wrote = write_all(file, chunk, sizeof chunk) == 0;
+    if (!wrote || memory_usage(&after) != 0 ||
+        !grew_at_least(before, after, FLOOR)) {
+      errno = EIO;
+      break;
+    }
+
+    mfd = memfd_create("runner-memory-proof", MFD_CLOEXEC);
+    if (mfd < 0 && errno == ENOSYS) {
+      ok = 1;
+      break;
+    }
+    if (mfd < 0)
+      break;
+    wrote = memory_usage(&before) == 0;
+    for (size_t done = 0; wrote && done < (size_t)STEP; done += sizeof chunk)
+      wrote = write_all(mfd, chunk, sizeof chunk) == 0;
+    if (!wrote || memory_usage(&after) != 0 ||
+        !grew_at_least(before, after, FLOOR)) {
+      errno = EIO;
+      break;
+    }
+    ok = 1;
+  } while (0);
+
+  int saved = errno;
+  free(block);
+  if (mfd >= 0)
+    close(mfd);
+  if (file >= 0)
+    close(file);
+  if (created)
+    unlink(path);
+  errno = saved;
+  return ok ? 0 : -1;
+}
+
+/* gVisor keeps freed pages charged until they are reused or evicted, and a
+ * killed run leaves its pages behind this way. Nothing is running at that
+ * point, so the charge belongs to no request, and the next request would be
+ * killed on its first sample. Wait briefly for the count to fall. Returns 0
+ * when it does not fall, or cannot be read; the caller then retires the
+ * instance. */
+static int memory_settled(void) {
+  if (unsafe_mode)
+    return 1;
+  uint64_t bytes = 0;
+  for (int i = 0;; i++) {
+    if (memory_usage(&bytes) != 0)
+      return 0;
+    if (bytes <= BUDGET_MEMORY_BYTES)
+      return 1;
+    if (i == SETTLE_POLLS)
+      return 0;
+    struct timespec pause = {0, 100L * 1000L * 1000L};
+    nanosleep(&pause, NULL);
+  }
 }
 
 struct scratch_baseline {
@@ -766,8 +1086,8 @@ static int scratch_usage(const char *dir,
   return 0;
 }
 
-/* Every task and its memory, the run tree, and backing filesystem growth
- * count against the instance budgets. An unreadable sample is a breach. */
+/* The instance's charged memory, its submission tasks, and its scratch tree
+ * and /dev/shm count against the budgets. An unreadable sample is a breach. */
 static int budget_verdict(const struct census *c, const char *dir,
                           const struct scratch_baseline *baseline) {
   if (c->broken) {
@@ -792,21 +1112,19 @@ static int budget_verdict(const struct census *c, const char *dir,
             strerror(errno));
     return OVER_UNREADABLE;
   }
-  int ok = 0;
-  long shmem = read_shmem_kib(&ok);
-  if (!ok) {
-    fprintf(stderr, "runner-exec: /proc/meminfo Shmem could not be read\n");
+  uint64_t memory_bytes = 0;
+  if (memory_usage(&memory_bytes) != 0) {
+    fprintf(stderr, "runner-exec: cgroup memory accounting failed: %s\n",
+            strerror(errno));
+    reap_failed = 1;
     return OVER_UNREADABLE;
   }
-  long long grown = (long long)shmem - shmem_base_kib;
-  if (grown < 0)
-    grown = 0;
-  int v = memory_verdict(c, grown);
+  int v = memory_verdict(c, memory_bytes);
   if (v == OVER_MEMORY) {
     fprintf(stderr,
-            "runner-exec: memory budget rss_kib=%ld shmem_growth_kib=%lld "
-            "limit_kib=%ld\n",
-            c->rss_kib, grown, BUDGET_RSS_KIB);
+            "runner-exec: memory budget cgroup_bytes=%llu rss_sum_kib=%ld "
+            "limit_bytes=%llu\n",
+            (unsigned long long)memory_bytes, c->rss_kib, BUDGET_MEMORY_BYTES);
     const char *diagnostic = getenv("RUNNER_MEMORY_DIAGNOSTICS");
     if (diagnostic && strcmp(diagnostic, "true") == 0) {
       memory_diagnostic_remaining = 8;
@@ -1882,6 +2200,16 @@ static int selftest(void) {
     fprintf(stderr, "selftest: compiler or a confinement helper is missing\n");
     return 1;
   }
+  uint64_t initial_memory = 0;
+  if (memory_source_init() != 0 || memory_usage(&initial_memory) != 0) {
+    fprintf(stderr, "selftest: cgroup memory accounting unavailable: %s\n",
+            strerror(errno));
+    return 1;
+  }
+  if (initial_memory > BUDGET_MEMORY_BYTES) {
+    fprintf(stderr, "selftest: cgroup memory budget already exceeded\n");
+    return 1;
+  }
   if (pidfd_reaper_probe(SUBMIT_UID, SUBMIT_GID) != 0) {
     fprintf(stderr, "selftest: pidfd reaper probe failed: %s\n",
             strerror(errno));
@@ -1901,6 +2229,14 @@ static int selftest(void) {
       wipe_scratch(dir);
     return 1;
   }
+  if (memory_accounting_proof(dir) != 0) {
+    fprintf(stderr,
+            "selftest: cgroup memory accounting does not see this "
+            "instance's memory: %s\n",
+            strerror(errno));
+    wipe_scratch(dir);
+    return 1;
+  }
   char *const probe_inner[] = {(char *)"/bin/sh",
                                (char *)"-c",
                                (char *)walk_script,
@@ -1912,13 +2248,6 @@ static int selftest(void) {
                              (char *)"LANG=C.UTF-8", NULL};
   char *store[32];
   struct outcome o;
-  int shm_ok = 0;
-  shmem_base_kib = read_shmem_kib(&shm_ok);
-  if (!shm_ok) {
-    fprintf(stderr, "selftest: /proc/meminfo has no readable Shmem figure\n");
-    wipe_scratch(dir);
-    return 1;
-  }
   int started = run_child(confine(probe_inner, store), probe_env, dir,
                           private_input("", 0), 60000L, 0, &o) == 0;
   wipe_scratch(dir);
@@ -2517,6 +2846,12 @@ static int serve(void) {
                       "exiting so the instance is replaced\n");
       return 3;
     }
+    if (!memory_settled()) {
+      fprintf(stderr, "runner-exec: charged memory did not fall within the "
+                      "budget after a request, exiting so the instance is "
+                      "replaced\n");
+      return 3;
+    }
   }
 }
 
@@ -2547,9 +2882,10 @@ static int tree_mode(const char *dir) {
     request_free(&q);
     return 2;
   }
-  int shm_ok = 0;
-  shmem_base_kib = read_shmem_kib(&shm_ok);
-  if (!shm_ok) {
+  uint64_t initial_memory = 0;
+  if (!unsafe_mode &&
+      (memory_source_init() != 0 || memory_usage(&initial_memory) != 0 ||
+       initial_memory > BUDGET_MEMORY_BYTES)) {
     request_free(&q);
     return 2;
   }

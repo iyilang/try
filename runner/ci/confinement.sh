@@ -208,6 +208,12 @@ else
 fi
 healthy "after shared-fork" "$confined_port"
 
+# A parent that holds 700 MiB and a child that writes all of it: each process
+# is under the budget, but together they hold about twice the budget.
+bomb bomb-cow-memory 10000
+check_bomb bomb-cow-memory '.phase == "run" and .signal == "SIGKILL" and .timed_out == false and (.stderr | contains("budget exceeded (memory)"))'
+healthy "after copy-on-write memory bomb" "$confined_port"
+
 bomb bomb-memory 10000
 check_bomb bomb-memory '.phase == "run" and .signal == "SIGKILL" and .timed_out == false and (.stderr | contains("budget exceeded (memory)"))'
 healthy "after memory bomb" "$confined_port"
