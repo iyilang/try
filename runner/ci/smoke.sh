@@ -41,7 +41,10 @@ wait_for() { # wait_for <url> <expected-code>
 
 cleanup() {
   docker rm -f try-confined try-unsafe try-walk-probe \
-    try-boot-writable try-boot-owned try-boot-stale >/dev/null 2>&1 || true
+    try-boot-writable try-boot-owned try-boot-stale \
+    try-pidfd_open-38 try-pidfd_open-1 \
+    try-pidfd_send_signal-38 try-pidfd_send_signal-1 >/dev/null 2>&1 || true
+  [ -z "${pidfd_profile:-}" ] || rm -f "$pidfd_profile"
 }
 trap cleanup EXIT
 
@@ -52,6 +55,9 @@ wait_for "http://127.0.0.1:$port/health" 200
 health=$(curl -s "http://127.0.0.1:$port/health")
 echo "confined health: $health"
 test "$(echo "$health" | jq -r .confined)" = true
+docker logs try-confined 2>&1 | grep -Fq 'selftest: pidfd reaper probe passed' ||
+  { echo "FAIL: boot did not prove pidfd signalling" >&2; exit 1; }
+echo "boot proved pidfd signalling"
 
 # Runtime mounts can override the image's permissions.
 docker exec try-confined sh -c '
@@ -139,5 +145,34 @@ expect_boot_refusal owned \
 expect_boot_refusal stale \
   'mkdir /scratch/run-stale' \
   'scratch or runtime mounts are not safe'
+
+# The kernel or sandbox can refuse either pidfd syscall. The boot gate must
+# then exit without listening or reporting healthy, rather than use kill(PID).
+pidfd_profile=$(mktemp)
+for operation in pidfd_open pidfd_send_signal; do
+  for err in 38 1; do
+    jq -n --arg operation "$operation" --argjson err "$err" \
+      '{defaultAction:"SCMP_ACT_ALLOW",
+        syscalls:[{names:[$operation],action:"SCMP_ACT_ERRNO",errnoRet:$err}]}' \
+      > "$pidfd_profile"
+    pname="try-$operation-$err"
+    docker create --name "$pname" --security-opt "seccomp=$pidfd_profile" \
+      "${run_opts[@]:2}" "$image" >/dev/null
+    docker start "$pname" >/dev/null
+    pcode=$(timeout 60 docker wait "$pname" 2>/dev/null || echo running)
+    plog=$(docker logs "$pname" 2>&1 || true)
+    docker rm -f "$pname" >/dev/null 2>&1 || true
+    if [ "$pcode" = running ] || [ "$pcode" = 0 ] ||
+       ! printf '%s\n' "$plog" | grep -Fq 'selftest: pidfd reaper probe failed' ||
+       printf '%s\n' "$plog" | grep -Fq 'runner-exec: listening'; then
+      echo "FAIL: $operation errno $err did not refuse readiness (exit $pcode)" >&2
+      printf '%s\n' "$plog" >&2
+      exit 1
+    fi
+    echo "boot refuses $operation errno $err (exit $pcode)"
+  done
+done
+rm -f "$pidfd_profile"
+pidfd_profile=""
 
 echo "runner smoke passed"
