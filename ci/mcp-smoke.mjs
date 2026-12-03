@@ -70,7 +70,7 @@ async function startFront(extra = {}) {
   const port = probe.address().port;
   await new Promise((resolve) => probe.close(resolve));
   const base = `http://127.0.0.1:${port}`;
-  const child = spawn(front, [], { env: { ...process.env, PORT: String(port), PUBLIC_BASE_URL: base, CLIENT_IP_SOURCE: 'fastly-client-ip', RUNNER_AUTH: 'none', RUNNER_URL: runner, GUIDES_URL: guides, ...extra }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(front, [], { env: { ...process.env, PORT: String(port), PUBLIC_BASE_URL: base, RUNNER_AUTH: 'none', RUNNER_URL: runner, GUIDES_URL: guides, ...extra }, stdio: ['ignore', 'pipe', 'pipe'] });
   let logs = '';
   child.stdout.on('data', (v) => { logs += v; });
   child.stderr.on('data', (v) => { logs += v; });
@@ -206,14 +206,14 @@ try {
   result = await call(base, 'read_guide', { slug: '../secret' });
   assert.equal(result.body.result.isError, true);
   assert.equal(guidesCalls, beforeInvalidGuide);
-  // Guide bounds (TRY-MCP-GUIDES-001): a client's bucket, the slot gate, the
-  // deadline, the size limit and the caches. Each test uses its own address.
+  // Guide bounds use fresh front instances because all addresses share a bucket.
+  const bucketFront = await startFront();
   const bucketIp = '192.0.2.60';
   const beforeBucket = hits.search;
   let served = 0;
   let limited = 0;
   for (let n = 0; n < 12; n++) {
-    result = await call(base, 'search_guides', { query: `bucket-${n}` }, { ip: bucketIp });
+    result = await call(bucketFront, 'search_guides', { query: `bucket-${n}` }, { ip: bucketIp });
     if (result.body.result.isError) {
       assert.equal(result.body.result.structuredContent.status, 429, 'an over-bucket guide call must be rate-limited');
       assert.ok(result.body.result.structuredContent.retry_after > 0);
@@ -225,21 +225,22 @@ try {
   assert.equal(served, 8, 'a client gets its bucket of upstream fetches');
   assert.equal(limited, 4, 'the calls past the bucket must be refused');
   assert.equal(hits.search - beforeBucket, 8, 'refused guide calls must not reach the upstream');
+  const gateFront = await startFront();
   const beforeGate = hits.slow;
-  const gate = await Promise.all([61, 62, 63, 64, 65].map((n) => call(base, 'search_guides', { query: '__slow__' }, { ip: `192.0.2.${n}` })));
+  const gate = await Promise.all([61, 62, 63, 64, 65].map((n) => call(gateFront, 'search_guides', { query: '__slow__' }, { ip: `192.0.2.${n}` })));
   const busy = gate.filter((r) => r.body.result.isError);
   assert.equal(busy.length, 1, 'with four slots, the fifth concurrent guide call is refused');
   assert.equal(busy[0].body.result.structuredContent.status, 503);
   assert.match(busy[0].body.result.structuredContent.type, /guides-unavailable$/);
   assert.equal(hits.slow - beforeGate, 4, 'the refused call must not reach the upstream');
   const hangStart = performance.now();
-  result = await call(base, 'search_guides', { query: '__hang__' }, { ip: '192.0.2.66' });
+  result = await call(gateFront, 'search_guides', { query: '__hang__' }, { ip: '192.0.2.66' });
   assert.equal(result.body.result.structuredContent.status, 503);
   assert.match(result.body.result.structuredContent.type, /guides-unavailable$/);
   assert.ok(performance.now() - hangStart < 4500, 'a hung upstream must answer inside the deadline');
   assert.equal(hits.hang, 1);
   const beforeBig = hits.big;
-  result = await call(base, 'read_guide', { slug: 'big-program' }, { ip: '192.0.2.67' });
+  result = await call(gateFront, 'read_guide', { slug: 'big-program' }, { ip: '192.0.2.67' });
   assert.equal(result.body.result.structuredContent.status, 503, 'an upstream answer past its size limit must be refused');
   assert.equal(hits.big - beforeBig, 1);
   const cachedFront = await startFront();
@@ -270,36 +271,39 @@ try {
   assert.equal(runnerCalls, beforeBatch, 'a JSON-RPC batch must not reach the runner');
   assert.equal(batch.status, 400, 'a JSON-RPC batch must be refused');
   assert.equal(batchBody.error.code, -32600);
+  const restFirst = await startFront();
   const ip = '192.0.2.33';
   for (let n = 0; n < 10; n++) {
-    const r = await fetch(base + '/api/v1/run', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Fastly-Client-IP': ip }, body: JSON.stringify({ source: `puts ${n}`, fresh: true }) });
+    const r = await fetch(restFirst + '/api/v1/run', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Fastly-Client-IP': ip }, body: JSON.stringify({ source: `puts ${n}`, fresh: true }) });
     assert.equal(r.status, 200);
   }
   const callsBeforeLimit = runnerCalls;
-  result = await call(base, 'run_snippet', { source: 'puts 100' }, { ip });
+  result = await call(restFirst, 'run_snippet', { source: 'puts 100' }, { ip: '192.0.2.99' });
   assert.equal(result.body.result.isError, true, 'MCP must share REST token bucket');
   assert.equal(result.body.result.structuredContent.status, 429);
   assert.ok(result.body.result.structuredContent.retry_after > 0);
   assert.equal(Number(result.response.headers.get('retry-after')), result.body.result.structuredContent.retry_after);
   assert.equal(runnerCalls, callsBeforeLimit);
+  const mcpFirst = await startFront();
   const ip2 = '192.0.2.34';
   for (let n = 0; n < 10; n++) {
-    result = await call(base, 'run', { source: `puts ${n}`, fresh: true }, { ip: ip2 });
+    result = await call(mcpFirst, 'run', { source: `puts ${n}`, fresh: true }, { ip: ip2 });
     assert.notEqual(result.body.result.isError, true);
   }
-  const rest = await fetch(base + '/api/v1/check', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Fastly-Client-IP': ip2 }, body: JSON.stringify({ source: 'puts 99', fresh: true }) });
+  const rest = await fetch(mcpFirst + '/api/v1/check', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Fastly-Client-IP': '192.0.2.99' }, body: JSON.stringify({ source: 'puts 99', fresh: true }) });
   assert.equal(rest.status, 429, 'REST must share MCP token bucket');
+  const concurrentFront = await startFront();
   const concurrentIp = '192.0.2.35';
   const beforeHeld = runnerCalls;
-  const held = fetch(base + '/api/v1/run', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Fastly-Client-IP': concurrentIp }, body: JSON.stringify({ source: '__hold__', fresh: true }) });
+  const held = fetch(concurrentFront + '/api/v1/run', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Fastly-Client-IP': concurrentIp }, body: JSON.stringify({ source: '__hold__', fresh: true }) });
   for (let n = 0; n < 100 && runnerCalls === beforeHeld; n++) await delay(10);
   assert.ok(runnerCalls > beforeHeld, 'held request must reach the runner');
-  result = await call(base, 'check', { source: 'puts 3', fresh: true }, { ip: concurrentIp });
+  result = await call(concurrentFront, 'check', { source: 'puts 3', fresh: true }, { ip: '192.0.2.99' });
   assert.match(result.body.result.structuredContent.type, /concurrent-run$/);
   assert.equal(result.body.result.structuredContent.retry_after, 1);
   assert.equal(Number(result.response.headers.get('retry-after')), 1);
   assert.equal((await held).status, 200);
-  result = await call(base, 'run', { source: '__runner_unavailable__', fresh: true }, { ip: '192.0.2.36' });
+  result = await call(await startFront(), 'run', { source: '__runner_unavailable__', fresh: true }, { ip: '192.0.2.36' });
   assert.equal(result.body.result.structuredContent.status, 503);
   assert.match(result.body.result.structuredContent.type, /runner-unavailable$/);
   assert.equal(result.body.result.structuredContent.retry_after, 1);
@@ -310,18 +314,12 @@ try {
   assert.match(result.body.result.structuredContent.type, /daily-budget-exhausted$/);
   assert.ok(result.body.result.structuredContent.retry_after > 0);
   assert.equal(Number(result.response.headers.get('retry-after')), result.body.result.structuredContent.retry_after);
+  // The shared identity cannot apply an address blocklist to a forged header.
   const blocked = await startFront({ BLOCKLIST: '203.0.113.1/32' });
   result = await call(blocked, 'run', { source: 'puts 1' }, { ip: '203.0.113.1' });
-  assert.equal(result.body.result.structuredContent.status, 403);
-  // The blocklist applies to every tool, guide tools included, and a blocked guide call reaches no upstream.
-  const blockedSearches = hits.search;
-  const blockedGuides = guidesCalls;
-  result = await call(blocked, 'search_guides', { query: 'blocked-search' }, { ip: '203.0.113.1' });
-  assert.equal(result.body.result.structuredContent.status, 403, 'the blocklist must apply to search_guides');
-  result = await call(blocked, 'list_guides', {}, { ip: '203.0.113.1' });
-  assert.equal(result.body.result.structuredContent.status, 403, 'the blocklist must apply to list_guides');
-  assert.equal(hits.search, blockedSearches, 'a blocked guide call must not reach the search upstream');
-  assert.equal(guidesCalls, blockedGuides, 'a blocked guide call must not reach the guides');
+  assert.equal(result.body.result.structuredContent.stdout, '2\n');
+  result = await call(blocked, 'search_guides', { query: 'shared-identity' }, { ip: '203.0.113.1' });
+  assert.notEqual(result.body.result.isError, true);
   const noGuides = await startFront({ GUIDES_URL: '' });
   result = await call(noGuides, 'list_guides', {});
   assert.equal(result.body.result.isError, true);
@@ -330,7 +328,7 @@ try {
   result = await call(missingGuides, 'list_guides', {});
   assert.equal(result.body.result.structuredContent.status, 503);
   assert.match(result.body.result.structuredContent.type, /guides-unavailable$/);
-  console.log(`MCP smoke passed: ${names.length} tools, shared REST limits, budget, blocklist on every tool, guide bounds, byte limits, batch refusal, schema parity, guide fixtures and both protocol eras`);
+  console.log(`MCP smoke passed: ${names.length} tools, shared REST limits, budget, guide bounds, byte limits, batch refusal, schema parity, guide fixtures and both protocol eras`);
 } finally {
   for (const child of children) child.kill('SIGTERM');
   for (const s of servers) { s.closeAllConnections?.(); await new Promise((resolve) => s.close(resolve)); }

@@ -33,22 +33,27 @@ assert outcome.is_a?(Problem)
 assert outcome.as(Problem).code == "runner-failed"
 assert failing.calls == 1
 
-# A run answers from cache the second time. Mode, stdin and version are all
-# part of the key, so changing any one of them runs the program again.
+# Identical runs each get a new result, including when fresh is false.
 runner = ScriptedRunner.new(ok_reply("2\n"))
 svc = build(runner, MemorySink.new, BUDGET_MS)
-first = svc.perform("192.0.2.2", "run", request_for("{\"source\":\"puts 1 + 1\\n\"}"))
+first = svc.perform("unknown", "run", request_for("{\"source\":\"puts 1 + 1\\n\"}"))
 assert first.is_a?(Answer)
 assert !first.as(Answer).cached
-second = svc.perform("192.0.2.2", "run", request_for("{\"source\":\"puts 1 + 1\\n\"}"))
-assert second.as(Answer).cached
-assert runner.calls == 1
-svc.perform("192.0.2.2", "check", request_for("{\"source\":\"puts 1 + 1\\n\"}"))
+second = svc.perform("unknown", "run", request_for("{\"source\":\"puts 1 + 1\\n\"}"))
+assert second.is_a?(Answer)
+assert !second.as(Answer).cached
+assert first.as(Answer).id != second.as(Answer).id
 assert runner.calls == 2
-svc.perform("192.0.2.2", "run", request_for("{\"source\":\"puts 1 + 1\\n\",\"stdin\":\"x\"}"))
-assert runner.calls == 3
-svc.perform("192.0.2.2", "run", request_for("{\"source\":\"puts 1 + 1\\n\",\"fresh\":true}"))
-assert runner.calls == 4
+assert !svc.cache.get(first.as(Answer).id, Time.utc.to_unix_ms).nil?
+assert !svc.cache.get(second.as(Answer).id, Time.utc.to_unix_ms).nil?
+
+# A successful answer always has a stored bearer id.
+full_runner = ScriptedRunner.new(ok_reply(""))
+full = Service.new(Governor.new(2, 8, 8000_i64, BUDGET_MS), Cache.new(0_i64), full_runner, SpecIndex.new("/nonexistent", "0.22.0"), MemorySink.new)
+unstored = full.perform("unknown", "run", request_for("{\"source\":\"puts 1\\n\"}"))
+assert unstored.is_a?(Problem)
+assert unstored.as(Problem).code == "busy"
+assert full_runner.calls == 1
 
 # Ten runs a client, then a refusal with its wait; a fresh client is not held.
 limited = build(ScriptedRunner.new(ok_reply("")), MemorySink.new, BUDGET_MS)

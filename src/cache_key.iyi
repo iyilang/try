@@ -1,40 +1,17 @@
 module src/cache_key
 
 import std/base32::{Base32}
-import std/digest::{SHA256}
-import std/json::{JSON}
 import std/random::{Random}
 
-# The per-process secret that keys result ids. Random bytes are drawn once at
-# start, so no id can be computed from its inputs by someone who does not hold
-# the secret. A restart changes every id.
-def secret_text : String
+# Every submission gets a new unpredictable bearer id. The 128 random bits
+# prevent identical submissions under the shared identity from reusing a result.
+pub def result_id : String
   buffer = [] of UInt8
-  32.times do
+  16.times do
     buffer << 0_u8
   end
-  Random.random_bytes(buffer)
-  Base32.encode(buffer, padding: false)
-end
-
-SECRET = secret_text
-
-# The id of a result: the keyed hash of a canonical JSON of the inputs that
-# decide what runs, plus the client's scope. The scope is the client's bucket
-# key, so one visitor's identical submission never reuses another visitor's
-# recorded output. Mode, stdin, version and source each change the id;
-# `expect` and `fresh` do not.
-pub def result_id(version : String, mode : String, source : String, stdin : String, scope : String) : String
-  canonical = JSON.build do |json|
-    json.object do
-      json.field("mode", mode)
-      json.field("scope", scope)
-      json.field("source", source)
-      json.field("stdin", stdin)
-      json.field("version", version)
-    end
-  end
-  "r_" + Base32.encode(SHA256.hash_bytes(SECRET + "\n" + canonical), padding: false)[0, 26].downcase
+  Random::Secure.new.random_bytes(buffer)
+  "r_" + Base32.encode(buffer, padding: false).downcase
 end
 
 # Whether `id` has the shape result_id makes: "r_" then 26 base32 characters.

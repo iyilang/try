@@ -8,15 +8,14 @@ import src/request::{RunRequest, Expectation}
 import src/cache::{Cache, Recorded}
 import src/cache_key::{result_id}
 import src/governor::{Governor, ClientVerdict}
-import src/limits::{bucket_key}
 import src/runner::{Runner, RunnerReply, RunnerFailure}
 import src/explain::{SpecIndex, enrich}
 
 # The API's run, check, format and explain path (contract C-A, C-E).
 #
 # Order for every POST, and why:
-#   1. the client's token and in-flight claim (fairness; released by defer)
-#   2. the cache, scoped to the client, so a repeat costs no runner time
+#   1. the shared token and in-flight claim (released by defer)
+#   2. a new bearer id for this submission, with no cross-request reuse
 #   3. credentials, minted before any runner permit is taken
 #   4. the day's runner time, reserved before the work is queued or sent
 #   5. a runner permit, waiting at most 8 s in a queue of 8
@@ -87,25 +86,18 @@ pub class Service
       return Problem.new("rate-limited", "this client has used its runs for now; the next one is in about " + verdict.retry_after.to_s + " seconds", verdict.retry_after)
     end
     defer @governor.finish_run(address)
-    run_admitted(address, mode, request, started, now)
+    run_admitted(mode, request, started, now)
   end
 
-  # Explain runs the check path, so its answers share the check cache.
+  # Explain runs the check path with its own result.
   def explain(address : String, request : RunRequest) : Answer | Problem
     perform(address, "check", request)
   end
 
-  def run_admitted(address : String, mode : String, request : RunRequest, started : Span, now : Int64) : Answer | Problem
+  def run_admitted(mode : String, request : RunRequest, started : Span, now : Int64) : Answer | Problem
     version = request.version || VERSION
     return Problem.new("unsupported-version", "version " + version + " is not offered; see /api/v1/versions") unless version == VERSION
-    id = result_id(version, mode, request.source, request.stdin, bucket_key(address))
-    unless request.fresh
-      hit = @cache.get(id, now)
-      if hit
-        log_outcome(mode, request.source, "cached", hit.phase, hit.run_ms, true, 0)
-        return Answer.new(hit, id, true, 0_i64, mode)
-      end
-    end
+    id = result_id
     # Credentials are minted before a runner permit is taken, so a slow metadata
     # service cannot hold runner capacity.
     ready = @runner.prepare
@@ -144,7 +136,10 @@ pub class Service
       done.stdout, done.stderr, done.stdout_truncated, done.stderr_truncated, done.diagnostics,
       done.formatted, done.compile_ms, done.run_ms, done.compiler, now)
     @governor.settle(now, RESERVE_MS, done.compile_ms + done.run_ms)
-    @cache.put(id, recorded, now)
+    unless @cache.put(id, recorded, now)
+      log_outcome(mode, request.source, "busy", nil, 0_i64, false, BUSY_RETRY_SECONDS)
+      return Problem.new("busy", "result storage is full; try again shortly", BUSY_RETRY_SECONDS)
+    end
     log_outcome(mode, request.source, "ran", done.phase, done.run_ms, false, 0)
     Answer.new(recorded, id, false, elapsed_ms(started), mode)
   end

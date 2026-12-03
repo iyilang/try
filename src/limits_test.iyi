@@ -1,17 +1,7 @@
 module src/limits_test
 
-import src/limits::{Bucket, client_address, bucket_key, take_token, utc_day, seconds_to_midnight, cidr_contains?, ipv6_hextets}
+import src/limits::{Bucket, bucket_key, take_token, utc_day, seconds_to_midnight, cidr_contains?, ipv6_hextets}
 import src/problem::{Problem, problem_status, problem_codes}
-
-# Client address: the header Hosting sets, when it is trusted.
-assert client_address("fastly-client-ip", "192.0.2.7", nil, 1) == "192.0.2.7"
-assert client_address("fastly-client-ip", nil, "1.1.1.1", 1) == "unknown"
-assert client_address("fastly-client-ip", " 192.0.2.7 ", nil, 1) == "192.0.2.7"
-
-# Forwarded: counted from the right, so a forged leftmost entry is ignored.
-assert client_address("x-forwarded-for", nil, "6.6.6.6, 198.51.100.7, 203.0.113.9", 2) == "198.51.100.7"
-assert client_address("x-forwarded-for", nil, "198.51.100.7", 2) == "unknown"
-assert client_address("x-forwarded-for", nil, nil, 1) == "unknown"
 
 # IPv6 keys on the /64, so one customer's addresses share one bucket.
 assert bucket_key("2001:db8:1:2::9") == bucket_key("2001:db8:1:2:ffff::1")
@@ -70,9 +60,3 @@ assert p.status == 503
 assert p.document("https://iyi-try.web.app").includes?("\"type\":\"https://iyi-try.web.app/problems/busy\"")
 assert p.document("https://iyi-try.web.app").includes?("\"retry_after\":8")
 
-# Identity: a value that is not a literal IP shares the fallback bucket, and
-# a zero hop count refuses the forwarded chain instead of reading its last entry.
-assert client_address("fastly-client-ip", "evil\"x", nil, 1) == "unknown"
-assert client_address("fastly-client-ip", "198.51.100.7:443", nil, 1) == "unknown"
-assert client_address("x-forwarded-for", nil, "203.0.113.9", 0) == "unknown"
-assert client_address("x-forwarded-for", nil, "1.2.3.4, not-an-ip", 1) == "unknown"
