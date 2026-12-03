@@ -195,6 +195,19 @@ check_bomb() { # check_bomb <name> <jq-filter>
   fi
 }
 
+# The same physical pages inherited through fork count once, not once per PID.
+bomb shared-fork 10000
+if jq -e '.phase == "run" and .exit_code == 0 and .signal == null and
+          .timed_out == false and (.stdout | contains("ALLOCATED-350MiB")) and
+          ((.stdout | split("CHILD-STARTED") | length) == 4) and
+          (.stdout | contains("FORK-SHARED-OK"))' \
+          /tmp/confined-bomb-shared-fork.json >/dev/null; then
+  ok "confined shared-fork: inherited pages do not exhaust the memory budget"
+else
+  fail_check "confined shared-fork: $(head -c 600 /tmp/confined-bomb-shared-fork.json)"
+fi
+healthy "after shared-fork" "$confined_port"
+
 bomb bomb-memory 10000
 check_bomb bomb-memory '.phase == "run" and .signal == "SIGKILL" and .timed_out == false and (.stderr | contains("budget exceeded (memory)"))'
 healthy "after memory bomb" "$confined_port"
