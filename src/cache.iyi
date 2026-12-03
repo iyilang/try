@@ -2,7 +2,7 @@ module src/cache
 
 import web/iyi_web/store::{HashStore}
 
-# Results by canonical id (spec 3.7): an in-memory LRU-ish table kept for
+# Results by unpredictable bearer id: an in-memory table kept for up to
 # 24 hours, capped at 64 MiB of stored text. Nothing is written to disk and
 # nothing is logged. A restart empties it.
 
@@ -51,8 +51,9 @@ end
 
 pub class Cache
   @items : HashStore(String, Recorded)
+  @cap_bytes : Int64
 
-  def initialize
+  def initialize(@cap_bytes : Int64 = CACHE_CAP_BYTES)
     @items = HashStore(String, Recorded).new
   end
 
@@ -64,10 +65,8 @@ pub class Cache
     found
   end
 
-  # Stores a run, replacing any earlier one under the same id. When the
-  # table would pass the cap, expired entries go first; if it still would,
-  # the run is not stored and the answer says so by its absence. Answers
-  # whether it was stored.
+  # Stores a run after removing expired entries. If the cap would be
+  # exceeded, the caller must not return the unstored id.
   def put(id : String, recorded : Recorded, now_ms : Int64) : Bool
     @items.update do |items|
       items.keys.each do |k|
@@ -78,7 +77,7 @@ pub class Cache
       items.each_value { |v| used += v.bytes }
       previous = items[id]?
       used -= previous.bytes if previous
-      if used + recorded.bytes > CACHE_CAP_BYTES
+      if used + recorded.bytes > @cap_bytes
         false
       else
         items[id] = recorded

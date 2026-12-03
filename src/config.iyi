@@ -16,8 +16,6 @@ pub class FrontConfig
   getter content_dir : String
   getter spec_path : String
   getter openapi_path : String
-  getter client_source : String
-  getter forwarded_hops : Int32
   getter blocklist : String
   getter daily_runner_ms : Int64
   getter runner_slots : Int32
@@ -27,7 +25,7 @@ pub class FrontConfig
 
   def initialize(@base_url : String, @runner_url : String, @runner_auth : String,
                  @content_dir : String, @spec_path : String, @openapi_path : String,
-                 @client_source : String, @forwarded_hops : Int32, @blocklist : String,
+                 @blocklist : String,
                  @daily_runner_ms : Int64, @runner_slots : Int32, @queue_limit : Int32,
                  @robots_noindex : Bool, @guides_url : String)
   end
@@ -35,8 +33,6 @@ pub class FrontConfig
   def self.from_env : FrontConfig
     runner_auth = text("RUNNER_AUTH", "metadata")
     raise "RUNNER_AUTH must be metadata or none" unless runner_auth == "metadata" || runner_auth == "none"
-    source = text("CLIENT_IP_SOURCE", "fastly-client-ip")
-    raise "CLIENT_IP_SOURCE must be fastly-client-ip or x-forwarded-for" unless source == "fastly-client-ip" || source == "x-forwarded-for"
     robots = text("ROBOTS_MODE", "noindex")
     raise "ROBOTS_MODE must be noindex or index" unless robots == "noindex" || robots == "index"
     FrontConfig.new(
@@ -46,8 +42,6 @@ pub class FrontConfig
       text("CONTENT_DIR", "content"),
       text("SPEC_PATH", "/opt/iyi/share/iyi/SPEC.md"),
       text("OPENAPI_PATH", "openapi/openapi.json"),
-      source,
-      number("XFF_HOPS", 1),
       text("BLOCKLIST", ""),
       number("DAILY_RUNNER_SECONDS", 36000).to_i64 * 1000_i64,
       number("RUNNER_SLOTS", 2),

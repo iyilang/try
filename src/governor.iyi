@@ -7,9 +7,8 @@ import src/limits::{Bucket, bucket_key, take_token, tokens_at, seconds_for, utc_
 # requests cannot both take the last token, the last slot or the last of the
 # day's runner time.
 #
-# Honest bounds: per-client buckets are fairness only, since the client address
-# behind Hosting is not guaranteed. The daily ledger is held in memory, so a
-# restart resets it; the durable cost bound is the infra cap on runner instances.
+# Each front instance currently uses one shared request identity. The daily
+# ledger is in memory and resets on restart; the cost bound is the instance cap.
 
 pub struct ClientVerdict
   getter allowed : Bool

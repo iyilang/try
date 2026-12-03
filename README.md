@@ -13,7 +13,7 @@ The try front for iyi: a playground and a JSON API that compile and run iyi prog
 
 ## Limits and cost
 
-- Per client: a bucket of ten runs, one returned every six seconds, one run in flight. These are fairness limits only. The client address behind Firebase Hosting is not guaranteed, so per-client limits are not a cost bound.
+- Shared per front instance: a bucket of ten runs, one returned every six seconds, and one run in flight. All visitors compete for the same allowance; it does not provide per-client fairness.
 - Daily budget of runner seconds: a best-effort guard held in memory. It resets on restart, so it is not a durable bound.
 - The hard cost bound is the infra cap on runner instances (`max_instances`), times vCPUs, times seconds, times price. Staging defaults to 1 instance:
   - 1 instance: about $5 a day, about $150 a month worst case (2 vCPU and 4 GiB at 86,400 seconds a day, using the Cloud Run request-based prices in the spec).
@@ -33,7 +33,7 @@ The Dockerfile compiles the front and checks each example's recorded output agai
 
 ## Configuration
 
-See `src/config.iyi`. Key variables: `PUBLIC_BASE_URL`, `RUNNER_URL`, `RUNNER_AUTH` (`metadata` in Cloud Run, `none` only for local runs), `CONTENT_DIR`, `SPEC_PATH`, `CLIENT_IP_SOURCE`, `BLOCKLIST`, `DAILY_RUNNER_SECONDS`, `RUNNER_SLOTS`, `QUEUE_LIMIT`, `ROBOTS_MODE`.
+See `src/config.iyi`. Key variables: `PUBLIC_BASE_URL`, `RUNNER_URL`, `RUNNER_AUTH` (`metadata` in Cloud Run, `none` only for local runs), `CONTENT_DIR`, `SPEC_PATH`, `BLOCKLIST`, `DAILY_RUNNER_SECONDS`, `RUNNER_SLOTS`, `QUEUE_LIMIT`, `ROBOTS_MODE`.
 
 ## Not in this repo's front
 

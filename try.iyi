@@ -17,7 +17,6 @@ import src/request::{parse_request, RunRequest, media_type}
 import src/problem::{Problem}
 import src/render::{render}
 import src/content::{load_pages, render_path, llms_txt, llms_full, sitemap, robots, api_body, read_examples, examples_json, example_json, Pages, Rendered}
-import src/limits::{client_address, cidr_contains?}
 import src/gallery::{Gallery}
 import src/cache_key::{run_id?}
 import src/blocklist::{Blocklist}
@@ -34,6 +33,8 @@ pub class StdoutSink < LogSink
 end
 
 CONFIG = FrontConfig.from_env
+# All requests share one identity until a trusted ingress boundary exists.
+CLIENT_IDENTITY = "unknown"
 OPENAPI_TEXT = File.read(CONFIG.openapi_path)
 PAGES = load_pages(CONFIG.content_dir, api_body(OPENAPI_TEXT), COMPILER)
 GALLERY = Gallery.new(CONFIG.content_dir, COMPILER)
@@ -68,10 +69,6 @@ def api_endpoints : Array(String)
   ]
 end
 
-def address_for(env : Context) : String
-  headers = env.request.headers
-  client_address(CONFIG.client_source, headers["Fastly-Client-IP"]?, headers["X-Forwarded-For"]?, CONFIG.forwarded_hops)
-end
 
 BLOCKLIST = Blocklist.new(CONFIG.blocklist)
 
@@ -105,7 +102,7 @@ def rate_headers(env : Context, address : String) : Nil
 end
 
 def run_post(env : Context, mode : String, explain : Bool) : String
-  address = address_for(env)
+  address = CLIENT_IDENTITY
   return send_problem(env, Problem.new("blocked", "this address is on the blocklist")) if blocked?(address)
   rate_headers(env, address)
   parsed = parse_request(env.request.content_type, env.request.body)
@@ -192,7 +189,7 @@ get "/api/v1/versions" do |env|
 end
 
 get "/api/v1/limits" do |env|
-  address = address_for(env)
+  address = CLIENT_IDENTITY
   verdict = SERVICE.governor.peek_run(address, Time.utc.to_unix_ms)
   used = SERVICE.governor.budget_used_ms(Time.utc.to_unix_ms)
   body = JSON.build do |json|
@@ -224,7 +221,7 @@ get "/api/v1/limits" do |env|
       json.field("client") do
         json.object do
           json.field("ip", address)
-          json.field("source", CONFIG.client_source)
+          json.field("source", "shared")
           json.field("runs_remaining", verdict.remaining.floor.to_i)
           json.field("retry_after_seconds", verdict.retry_after)
         end
@@ -253,7 +250,7 @@ post "/mcp" do |env|
   elsif media_type(env.request.content_type) != "application/json"
     send_problem(env, Problem.new("unsupported-media-type", "send Content-Type: application/json"))
   else
-    address = address_for(env)
+    address = CLIENT_IDENTITY
     rate_headers(env, address)
     answer = MCP_SERVER.handle(env.request.body, env.request.headers["MCP-Protocol-Version"]?,
       env.request.headers["Mcp-Method"]?, env.request.headers["Mcp-Name"]?, address, blocked?(address))

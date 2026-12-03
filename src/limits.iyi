@@ -1,12 +1,9 @@
 module src/limits
 
-# Pure limit arithmetic: which address a request is from, the token bucket,
-# the UTC day for the daily budget, and CIDR blocklist matching. No state
-# lives here; the governor keeps the state and calls these.
+# Pure limit arithmetic: token buckets, the UTC day for the daily budget,
+# and CIDR matching. The governor keeps the state and calls these.
 #
-# Per-client limits are fairness only. Behind Firebase Hosting the client
-# address is not a documented guarantee (spec E-ip), so cost is bounded by
-# the global caps and the daily budget, never by an address.
+# Request identity is shared until the front has a trusted ingress boundary.
 
 pub struct Bucket
   getter tokens : Float64
@@ -31,33 +28,6 @@ pub struct TakeResult
   end
 end
 
-# The address the request came from, by the source the deployment names.
-# `fastly-client-ip` reads the header Hosting sets; `x-forwarded-for` reads
-# the entry `hops` places from the right, skipping what Hosting appended.
-# Anything missing answers "unknown", which shares one bucket and is
-# logged as such.
-pub def client_address(source : String, fastly : String?, forwarded : String?, hops : Int32) : String
-  if source == "fastly-client-ip"
-    value = fastly
-    return "unknown" if value.nil?
-    return canonical_ip(value)
-  end
-  return "unknown" if forwarded.nil? || hops < 1
-  entries = forwarded.split(',')
-  index = entries.size - hops
-  return "unknown" if index < 0
-  canonical_ip(entries[index])
-end
-
-# A literal IPv4 or IPv6 address, as written. Anything else is "unknown", so a
-# malformed or forged identity shares one fallback bucket instead of choosing
-# its own. Only the proxy boundary decides which header is trusted.
-pub def canonical_ip(raw : String) : String
-  text = raw.strip
-  return "unknown" if text.empty?
-  return text unless ipv4_bits(text).nil? && ipv6_hextets(text).nil?
-  "unknown"
-end
 
 # Hextets of an IPv6 address, or nil. A zone suffix is not accepted.
 pub def ipv6_hextets(address : String) : Array(Int32)?

@@ -4,7 +4,7 @@
     "title": "iyi try API",
     "version": "1.0.0",
     "summary": "Compile and run iyi programs in a sandbox, and explain their errors.",
-    "description": "A deterministic JSON API. No CAPTCHA, no accounts, no keys. Every error is an RFC 9457 problem with a type URL that resolves to a page on this site. The per-client limits are fairness only: the cost bound is the operator's sandbox instance cap and the daily budget. The daily budget is best effort and resets on a restart of the front.",
+    "description": "A JSON API for private access. Every error is an RFC 9457 problem with a type URL that resolves to a page on this site. All requests share one limit bucket per front instance, so one visitor can exhaust another's allowance. The daily budget is best effort and resets on a restart of the front.",
     "license": { "name": "Apache-2.0", "identifier": "Apache-2.0" }
   },
   "servers": [{ "url": "__PUBLIC_BASE_URL__" }],
@@ -43,7 +43,7 @@
       "get": {
         "tags": ["discovery"],
         "operationId": "limits",
-        "summary": "Per-run, per-client and global limits, the caller's bucket, and the address it was read from.",
+        "summary": "Per-run and global limits, and the shared request bucket.",
         "responses": {
           "200": {
             "description": "The limits.",
@@ -260,7 +260,7 @@
           "source": { "type": "string", "maxLength": 65536, "description": "The program. Compiled as main.iyi." },
           "stdin": { "type": "string", "maxLength": 65536, "description": "Bytes the program reads from standard input." },
           "version": { "type": "string", "enum": ["0.22.0"], "description": "The compiler version. Defaults to the one offered first." },
-          "fresh": { "type": "boolean", "description": "Run again instead of answering from memory." },
+          "fresh": { "type": "boolean", "description": "Accepted for compatibility. Every submission runs again while the request identity is shared." },
           "expect": {
             "type": "object",
             "additionalProperties": false,

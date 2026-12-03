@@ -83,6 +83,8 @@ jobs:
         run: node tools/agent-smoke.mjs http://127.0.0.1:18431
       - name: MCP JSON-RPC smoke, route and schema parity
         run: node ci/mcp-smoke.mjs ./front
+      - name: Shared identity and bearer result isolation
+        run: node ci/identity-smoke.mjs ./front
       - name: Refusals never reach the runner
         run: |
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18431/api/v1/run -H 'Content-Type: text/plain' --data 'puts 1')" = 415
