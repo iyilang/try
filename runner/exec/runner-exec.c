@@ -104,9 +104,8 @@
  * per-process resident sets, which counted copy-on-write pages once per
  * process. */
 #define BUDGET_MEMORY_BYTES (1152ULL << 20)
-/* How long a request waits for charged memory to fall back within budget,
- * polled every 100 ms. */
-#define SETTLE_POLLS 50
+/* Recheck charged memory while the instance is refusing new executions. */
+#define MEMORY_RECHECK_MS 1000
 #define BUDGET_SCRATCH_BYTES (256ULL << 20)
 #define BUDGET_SCRATCH_INODES 8192ULL
 
@@ -580,11 +579,12 @@ bad:
   return -1;
 }
 
-static int cgroup_control_locked(int dirfd, const char *name, int required) {
+static int cgroup_control_locked(int dirfd, const char *name, int required,
+                                 uid_t owner) {
   struct stat st;
   if (fstatat(dirfd, name, &st, AT_SYMLINK_NOFOLLOW) != 0)
     return !required && errno == ENOENT ? 0 : -1;
-  if (!S_ISREG(st.st_mode) || st.st_uid != 0 || (st.st_mode & 022)) {
+  if (!S_ISREG(st.st_mode) || st.st_uid != owner || (st.st_mode & 022)) {
     errno = EPERM;
     return -1;
   }
@@ -594,18 +594,18 @@ static int cgroup_control_locked(int dirfd, const char *name, int required) {
 /* The learner must not be able to move into another cgroup. A child cgroup
  * would also make v1 hierarchy settings relevant, so refuse one rather than
  * guessing whether the parent's counter includes it. */
-static int cgroup_directory_locked(int dirfd, int version) {
+static int cgroup_directory_locked(int dirfd, int version, uid_t owner) {
   struct stat st;
   if (fstat(dirfd, &st) != 0)
     return -1;
-  if (!S_ISDIR(st.st_mode) || st.st_uid != 0 || (st.st_mode & 022) ||
-      cgroup_control_locked(dirfd, "cgroup.procs", 1) != 0 ||
+  if (!S_ISDIR(st.st_mode) || st.st_uid != owner || (st.st_mode & 022) ||
+      cgroup_control_locked(dirfd, "cgroup.procs", 1, owner) != 0 ||
       cgroup_control_locked(dirfd, version == 1 ? "tasks" : "cgroup.threads",
-                            version == 1) != 0) {
+                            version == 1, owner) != 0) {
     errno = EPERM;
     return -1;
   }
-  int copy = dup(dirfd);
+  int copy = openat(dirfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   DIR *dir = copy >= 0 ? fdopendir(copy) : NULL;
   if (!dir) {
     if (copy >= 0)
@@ -636,6 +636,19 @@ static int cgroup_directory_locked(int dirfd, int version) {
   return 0;
 }
 
+static int cgroup_filesystem_valid(int dirfd, int version) {
+  struct statfs fs;
+  if (fstatfs(dirfd, &fs) != 0)
+    return -1;
+  if ((unsigned long)fs.f_type != (unsigned long)(version == 1
+                                                      ? CGROUP_SUPER_MAGIC
+                                                      : CGROUP2_SUPER_MAGIC)) {
+    errno = ENODEV;
+    return -1;
+  }
+  return 0;
+}
+
 /* An absolute cgroup charge includes anonymous memory, charged file cache and
  * tmpfs once each. In particular, forked mappings are not summed per process.
  * It also conservatively includes the supervisor and retained cached pages. */
@@ -660,20 +673,12 @@ static int memory_source_init(void) {
   int dirfd = open(location, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
   if (dirfd < 0)
     return -1;
-  struct statfs fs;
   int fd = -1;
-  if (fstatfs(dirfd, &fs) != 0)
-    goto out;
-  if ((unsigned long)fs.f_type != (unsigned long)(version == 1
-                                                      ? CGROUP_SUPER_MAGIC
-                                                      : CGROUP2_SUPER_MAGIC)) {
-    errno = ENODEV;
-    goto out;
-  }
-  if (cgroup_directory_locked(dirfd, version) != 0 ||
+  if (cgroup_filesystem_valid(dirfd, version) != 0 ||
+      cgroup_directory_locked(dirfd, version, 0) != 0 ||
       cgroup_control_locked(
-          dirfd, version == 1 ? "memory.usage_in_bytes" : "memory.current",
-          1) != 0)
+          dirfd, version == 1 ? "memory.usage_in_bytes" : "memory.current", 1,
+          0) != 0)
     goto out;
   fd = openat(dirfd, version == 1 ? "memory.usage_in_bytes" : "memory.current",
               O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
@@ -822,26 +827,20 @@ static int memory_accounting_proof(const char *dir) {
   return ok ? 0 : -1;
 }
 
-/* gVisor keeps freed pages charged until they are reused or evicted, and a
- * killed run leaves its pages behind this way. Nothing is running at that
- * point, so the charge belongs to no request, and the next request would be
- * killed on its first sample. Wait briefly for the count to fall. Returns 0
- * when it does not fall, or cannot be read; the caller then retires the
- * instance. */
-static int memory_settled(void) {
+/* A high charge is not an isolation failure. Keep the instance available for
+ * health checks, refuse executions quickly, and recheck until pages are
+ * released or reused. A counter that cannot be read is an isolation failure. */
+static int memory_pressure = 0;
+static int sample_memory_pressure(void) {
   if (unsafe_mode)
-    return 1;
+    return 0;
   uint64_t bytes = 0;
-  for (int i = 0;; i++) {
-    if (memory_usage(&bytes) != 0)
-      return 0;
-    if (bytes <= BUDGET_MEMORY_BYTES)
-      return 1;
-    if (i == SETTLE_POLLS)
-      return 0;
-    struct timespec pause = {0, 100L * 1000L * 1000L};
-    nanosleep(&pause, NULL);
+  if (memory_usage(&bytes) != 0) {
+    reap_failed = 1;
+    return -1;
   }
+  memory_pressure = bytes > BUDGET_MEMORY_BYTES;
+  return memory_pressure;
 }
 
 struct scratch_baseline {
@@ -2350,6 +2349,19 @@ static void respond_error(int fd, int code, const char *reason,
   respond(fd, code, reason, body, (size_t)n);
 }
 
+static void respond_memory_busy(int fd) {
+  static const char body[] = "{\"error\":\"instance memory is settling\"}\n";
+  char head[256];
+  int h = snprintf(head, sizeof head,
+                   "HTTP/1.1 503 Service Unavailable\r\n"
+                   "Content-Type: application/json\r\nContent-Length: %zu\r\n"
+                   "Cache-Control: no-store\r\nRetry-After: 1\r\n"
+                   "Connection: close\r\n\r\n",
+                   sizeof body - 1);
+  send_all(fd, head, (size_t)h);
+  send_all(fd, body, sizeof body - 1);
+}
+
 /* Reads until n bytes arrive or the peer stops. Returns the count read. */
 static size_t read_full(int fd, char *p, size_t n) {
   size_t off = 0;
@@ -2722,6 +2734,16 @@ static void handle(int fd) {
                   "instance is not clean, replace it");
     return;
   }
+  int pressure = sample_memory_pressure();
+  if (pressure < 0) {
+    respond_error(fd, 503, "Service Unavailable",
+                  "instance memory accounting unavailable");
+    return;
+  }
+  if (pressure) {
+    respond_memory_busy(fd);
+    return;
+  }
   if (clen <= 0 || clen > (long)MAX_BODY) {
     respond_error(fd, 413, "Payload Too Large", "body size out of range");
     return;
@@ -2791,6 +2813,8 @@ static void raise_nofile(void) {
   }
 }
 
+static int serve_loop(int ls);
+
 static int serve(void) {
   const char *ps = getenv("PORT");
   int port = ps ? atoi(ps) : DEFAULT_PORT;
@@ -2823,8 +2847,29 @@ static int serve(void) {
   ready = 1;
   fprintf(stderr, "runner-exec: listening on %d (%s, %s)\n", port,
           unsafe_mode ? "UNSAFE" : "confined", compiler_line);
+  return serve_loop(ls);
+}
+
+static int serve_loop(int ls) {
 
   for (;;) {
+    if (!unsafe_mode && memory_pressure) {
+      struct pollfd listener = {ls, POLLIN, 0};
+      int n = poll(&listener, 1, MEMORY_RECHECK_MS);
+      if (n < 0) {
+        if (errno == EINTR)
+          continue;
+        fail("poll");
+      }
+      if (n == 0) {
+        if (sample_memory_pressure() < 0) {
+          fprintf(stderr, "runner-exec: cgroup memory accounting unreadable, "
+                          "exiting so the instance is replaced\n");
+          return 3;
+        }
+        continue;
+      }
+    }
     int cfd = accept(ls, NULL, NULL);
     if (cfd < 0) {
       if (errno == EINTR)
@@ -2846,10 +2891,9 @@ static int serve(void) {
                       "exiting so the instance is replaced\n");
       return 3;
     }
-    if (!memory_settled()) {
-      fprintf(stderr, "runner-exec: charged memory did not fall within the "
-                      "budget after a request, exiting so the instance is "
-                      "replaced\n");
+    if (sample_memory_pressure() < 0) {
+      fprintf(stderr, "runner-exec: cgroup memory accounting unreadable, "
+                      "exiting so the instance is replaced\n");
       return 3;
     }
   }

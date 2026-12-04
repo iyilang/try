@@ -37,6 +37,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Unit checks (AddressSanitizer and UBSan)
         run: bash runner/ci/unit.sh
+      - name: Memory guard mutation checks
+        if: matrix.layout == 'dedicated'
+        run: bash runner/ci/memory-mutants.sh
       - name: Build runner image
         run: docker build -f runner/Dockerfile -t try-runner:ci .
       - name: Smoke the image

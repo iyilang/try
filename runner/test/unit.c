@@ -465,7 +465,7 @@ static int pidfd_open_fault_case(int fault, int status_fd) {
          WEXITSTATUS(status) == 0;
 }
 
-static int test_http_status(const char *request) {
+static int test_http_response(const char *request, char *response, size_t cap) {
   int sockets[2];
   if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0)
     return -1;
@@ -477,14 +477,18 @@ static int test_http_status(const char *request) {
   }
   handle(sockets[1]);
   close(sockets[1]);
-  char response[1024];
-  ssize_t n = read(sockets[0], response, sizeof response - 1);
+  ssize_t n = read(sockets[0], response, cap - 1);
   close(sockets[0]);
   if (n <= 0)
     return -1;
   response[n] = '\0';
   int code = -1;
   return sscanf(response, "HTTP/1.1 %d", &code) == 1 ? code : -1;
+}
+
+static int test_http_status(const char *request) {
+  char response[1024];
+  return test_http_response(request, response, sizeof response);
 }
 
 /* A real child keeps /proc nonempty. The test intercepts positive-PID kill so
@@ -697,6 +701,10 @@ static void test_budget(void) {
   CHECK(resolve_cgroup(v2_group, v2_mount, location, &version) == 0 &&
             version == 2 && strcmp(location, "/sys/fs/cgroup") == 0,
         "the unified v2 memory group resolves to its own mount");
+  CHECK(resolve_cgroup("2:memory:/container0\n0::/\n", v1_mount, location,
+                       &version) == 0 &&
+            version == 1 && strcmp(location, "/sys/fs/cgroup/memory") == 0,
+        "v1 memory takes precedence when a v2 entry follows");
   CHECK(resolve_cgroup("3:cpu:/container0\n", v1_mount, location, &version) !=
             0,
         "a missing memory controller is refused");
@@ -735,15 +743,196 @@ static void test_budget(void) {
               write(fd, "123x\n", 5) == 5 && memory_usage(&bytes) != 0,
           "a malformed counter is refused");
     CHECK(ftruncate(fd, 0) == 0 && lseek(fd, 0, SEEK_SET) == 0 &&
-              write(fd, "1048576\n", 8) == 8 && memory_settled() == 1,
-          "a counter within budget is settled at once");
+              write(fd, "1048576\n", 8) == 8 && sample_memory_pressure() == 0,
+          "a counter within budget permits executions");
     CHECK(ftruncate(fd, 0) == 0 && lseek(fd, 0, SEEK_SET) == 0 &&
-              write(fd, "1207959553\n", 11) == 11 && memory_settled() == 0,
-          "a counter above budget that does not fall retires the instance");
+              write(fd, "1207959553\n", 11) == 11 &&
+              sample_memory_pressure() == 1,
+          "a counter above budget marks the instance busy without failing it");
     close(fd);
     CHECK(memory_usage(&bytes) != 0, "an unreadable counter is refused");
     memory_usage_fd = previous;
   }
+}
+
+static void test_memory_controls(void) {
+  char base[] = "/tmp/runner-cgroup-controls-XXXXXX";
+  char *dir = mkdtemp(base);
+  CHECK(dir != NULL, "create cgroup guard fixture");
+  if (!dir)
+    return;
+  int d = open(dir, O_RDONLY | O_DIRECTORY);
+  int procs = d >= 0 ? openat(d, "cgroup.procs", O_CREAT | O_RDWR, 0600) : -1;
+  int tasks = d >= 0 ? openat(d, "tasks", O_CREAT | O_RDWR, 0600) : -1;
+  CHECK(d >= 0 && procs >= 0 && tasks >= 0, "create cgroup guard controls");
+  if (d < 0 || procs < 0 || tasks < 0) {
+    if (procs >= 0)
+      close(procs);
+    if (tasks >= 0)
+      close(tasks);
+    if (d >= 0) {
+      unlinkat(d, "cgroup.procs", 0);
+      unlinkat(d, "tasks", 0);
+      close(d);
+    }
+    rmdir(dir);
+    return;
+  }
+  uid_t owner = getuid();
+  CHECK(cgroup_control_locked(d, "cgroup.procs", 1, owner) == 0,
+        "a locked control file is accepted");
+  CHECK(cgroup_control_locked(d, "missing", 1, owner) != 0,
+        "a missing required control file is refused");
+  CHECK(cgroup_control_locked(d, "cgroup.procs", 1, owner + 1) != 0,
+        "a control file with the wrong owner is refused");
+  CHECK(fchmod(procs, 0666) == 0 &&
+            cgroup_control_locked(d, "cgroup.procs", 1, owner) != 0,
+        "a group or world writable control file is refused");
+  CHECK(fchmod(procs, 0600) == 0, "restore control file permissions");
+  CHECK(cgroup_directory_locked(d, 1, owner) == 0,
+        "a locked cgroup directory without descendants is accepted");
+  CHECK(fchmod(d, 0777) == 0 && cgroup_directory_locked(d, 1, owner) != 0,
+        "a writable cgroup directory is refused");
+  CHECK(fchmod(d, 0700) == 0 && mkdirat(d, "child", 0700) == 0 &&
+            cgroup_directory_locked(d, 1, owner) != 0,
+        "a cgroup with a child directory is refused");
+  unlinkat(d, "child", AT_REMOVEDIR);
+  CHECK(symlinkat("/tmp", d, "escape") == 0 &&
+            cgroup_directory_locked(d, 1, owner) != 0,
+        "a cgroup directory with a symlink is refused");
+  unlinkat(d, "escape", 0);
+  struct statfs fs;
+  CHECK(fstatfs(d, &fs) == 0 && cgroup_filesystem_valid(d, 1) != 0 &&
+            cgroup_filesystem_valid(d, 2) != 0,
+        "a non-cgroup filesystem is refused for both versions");
+
+  char counter[] = "/tmp/runner-static-counter-XXXXXX";
+  int fd = mkstemp(counter);
+  CHECK(fd >= 0, "create a static memory counter");
+  if (fd >= 0) {
+    unlink(counter);
+    int previous = memory_usage_fd;
+    memory_usage_fd = fd;
+    CHECK(write(fd, "0\n", 2) == 2 && memory_accounting_proof(dir) != 0,
+          "boot refuses a counter that never charges allocations");
+    memory_usage_fd = previous;
+    close(fd);
+  }
+  close(procs);
+  close(tasks);
+  unlinkat(d, "cgroup.procs", 0);
+  unlinkat(d, "tasks", 0);
+  close(d);
+  rmdir(dir);
+}
+
+static int test_tcp_response(const struct sockaddr_in *addr,
+                             const char *request, char *response, size_t cap) {
+  int s = socket(AF_INET, SOCK_STREAM, 0);
+  if (s < 0)
+    return -1;
+  struct timeval timeout = {3, 0};
+  setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+  int status = -1;
+  if (connect(s, (const struct sockaddr *)addr, sizeof *addr) == 0) {
+    size_t len = strlen(request);
+    if (send(s, request, len, MSG_NOSIGNAL) == (ssize_t)len) {
+      size_t used = 0;
+      ssize_t n;
+      while (used + 1 < cap &&
+             (n = recv(s, response + used, cap - used - 1, 0)) > 0)
+        used += (size_t)n;
+      response[used] = '\0';
+      if (sscanf(response, "HTTP/1.1 %d", &status) != 1)
+        status = -1;
+    }
+  }
+  close(s);
+  return status;
+}
+
+/* Drive the real accept loop with a persistent, initially high counter. */
+static void test_memory_listener(int counter, const char *post) {
+  int ls = socket(AF_INET, SOCK_STREAM, 0);
+  struct sockaddr_in addr;
+  memset(&addr, 0, sizeof addr);
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  socklen_t addrlen = sizeof addr;
+  int set_up =
+      ls >= 0 && bind(ls, (struct sockaddr *)&addr, sizeof addr) == 0 &&
+      getsockname(ls, (struct sockaddr *)&addr, &addrlen) == 0 &&
+      listen(ls, 8) == 0 && pwrite(counter, "1207959553\n", 11, 0) == 11;
+  CHECK(set_up, "set up a listener with a slow-releasing counter");
+  if (!set_up) {
+    if (ls >= 0)
+      close(ls);
+    return;
+  }
+  pid_t child = fork();
+  CHECK(child >= 0, "start the pressured listener");
+  if (child == 0)
+    _exit(serve_loop(ls));
+  close(ls);
+  if (child < 0)
+    return;
+  char response[1024];
+  CHECK(test_tcp_response(&addr, post, response, sizeof response) == 503 &&
+            strstr(response, "\r\nRetry-After: 1\r\n") &&
+            test_tcp_response(&addr, post, response, sizeof response) == 503 &&
+            strstr(response, "\r\nRetry-After: 1\r\n") &&
+            test_tcp_response(&addr, "GET /health HTTP/1.1\r\n\r\n", response,
+                              sizeof response) == 200,
+        "the listener stays alive and promptly rejects repeated executions");
+  CHECK(pwrite(counter, "0001048576\n", 11, 0) == 11 &&
+            test_tcp_response(&addr, post, response, sizeof response) == 400,
+        "the same listener admits requests once the counter falls");
+  kill(child, SIGTERM);
+  waitpid(child, NULL, 0);
+}
+
+static void test_memory_admission(void) {
+  char counter[] = "/tmp/runner-pressure-counter-XXXXXX";
+  int fd = mkstemp(counter);
+  CHECK(fd >= 0, "create a slow-releasing memory counter");
+  if (fd < 0)
+    return;
+  unlink(counter);
+  int previous = memory_usage_fd;
+  int old_ready = ready, old_reap = reap_failed, old_wipe = wipe_failed;
+  int old_unsafe = unsafe_mode, old_pressure = memory_pressure;
+  memory_usage_fd = fd;
+  ready = 1;
+  reap_failed = wipe_failed = unsafe_mode = memory_pressure = 0;
+  const char *post = "POST /execute HTTP/1.1\r\nHost: localhost\r\n"
+                     "Content-Length: 2\r\n\r\n{}";
+  char response[1024];
+  CHECK(write(fd, "1207959553\n", 11) == 11 &&
+            test_http_response(post, response, sizeof response) == 503 &&
+            strstr(response, "\r\nRetry-After: 1\r\n") && memory_pressure &&
+            !reap_failed,
+        "above budget returns 503 with Retry-After and keeps the instance");
+  CHECK(test_http_response(post, response, sizeof response) == 503 &&
+            strstr(response, "\r\nRetry-After: 1\r\n") && !reap_failed &&
+            test_http_status("GET /health HTTP/1.1\r\n\r\n") == 200,
+        "continued pressure keeps refusing execution while health remains up");
+  CHECK(ftruncate(fd, 0) == 0 && lseek(fd, 0, SEEK_SET) == 0 &&
+            write(fd, "1048576\n", 8) == 8 &&
+            test_http_response(post, response, sizeof response) == 400 &&
+            !memory_pressure && !reap_failed,
+        "when the counter falls, executions reach normal request validation");
+  test_memory_listener(fd, post);
+  close(fd);
+  CHECK(test_http_response(post, response, sizeof response) == 503 &&
+            reap_failed && !strstr(response, "\r\nRetry-After:") &&
+            test_http_status("GET /health HTTP/1.1\r\n\r\n") == 503,
+        "an unreadable counter fails closed and marks the instance unhealthy");
+  memory_usage_fd = previous;
+  ready = old_ready;
+  reap_failed = old_reap;
+  wipe_failed = old_wipe;
+  unsafe_mode = old_unsafe;
+  memory_pressure = old_pressure;
 }
 
 static void test_scratch_tree(void) {
@@ -959,6 +1148,17 @@ static void test_walk(void) {
 }
 
 int main(void) {
+  if (getenv("RUNNER_MEMORY_UNIT_ONLY")) {
+    test_budget();
+    test_memory_controls();
+    test_memory_admission();
+    if (failures) {
+      fprintf(stderr, "unit: %d check(s) failed\n", failures);
+      return 1;
+    }
+    puts("unit: memory checks passed");
+    return 0;
+  }
   test_pidfd_reaper();
   test_parse();
   test_diagnostics();
@@ -968,6 +1168,8 @@ int main(void) {
   test_wipe_fails_closed();
   test_census();
   test_budget();
+  test_memory_controls();
+  test_memory_admission();
   test_scratch_tree();
   test_unlinked_scratch();
   test_walk();
