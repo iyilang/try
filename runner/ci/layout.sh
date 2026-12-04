@@ -4,6 +4,8 @@
 run_opts=(
   --security-opt seccomp=unconfined
   --security-opt apparmor=unconfined
+  --memory=2g
+  --memory-swap=2g
   --tmpfs "/tmp:rw,exec,nosuid,size=512m,mode=1777"
   --tmpfs "/var/tmp:rw,exec,nosuid,size=64m,mode=1777"
   --tmpfs "/var/log:rw,exec,nosuid,size=64m,mode=1777"
