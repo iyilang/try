@@ -838,6 +838,10 @@ static long memory_pressure_since = 0;
 static int sample_memory_pressure(void) {
   if (unsafe_mode)
     return 0;
+  /* Once the ceiling has been reached, an answer in flight must not undo the
+   * replacement decision if the counter falls before the connection closes. */
+  if (memory_pressure == 2)
+    return 2;
   uint64_t bytes = 0;
   if (memory_usage(&bytes) != 0) {
     reap_failed = 1;
@@ -851,8 +855,10 @@ static int sample_memory_pressure(void) {
   if (!memory_pressure)
     memory_pressure_since = now;
   memory_pressure = 1;
-  if (now - memory_pressure_since >= MEMORY_PRESSURE_MAX_MS)
+  if (now - memory_pressure_since >= MEMORY_PRESSURE_MAX_MS) {
+    memory_pressure = 2;
     return 2;
+  }
   return 1;
 }
 

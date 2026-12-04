@@ -1068,6 +1068,19 @@ static void test_memory_admission(void) {
         "when the counter falls, executions reach normal request validation");
   test_memory_listener(fd, post);
   test_memory_deadline(fd, post);
+  volatile long clock = 1000;
+  fake_monotonic_ms = &clock;
+  memory_pressure = 0;
+  CHECK(pwrite(fd, "1207959553\n", 11, 0) == 11 &&
+            sample_memory_pressure() == 1,
+        "the latch test starts above budget");
+  clock += MEMORY_PRESSURE_MAX_MS;
+  CHECK(sample_memory_pressure() == 2 &&
+            pwrite(fd, "0001048576\n", 11, 0) == 11 &&
+            sample_memory_pressure() == 2,
+        "recovery remains due when memory falls after the ceiling");
+  fake_monotonic_ms = NULL;
+  memory_pressure = 0;
   close(fd);
   CHECK(test_http_response(post, response, sizeof response) == 503 &&
             reap_failed && !strstr(response, "\r\nRetry-After:") &&
