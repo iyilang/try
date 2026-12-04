@@ -867,11 +867,21 @@ static int test_tcp_response(const struct sockaddr_in *addr,
   return status;
 }
 
-/* Send more than MAX_HEADERS so some body bytes remain unread after headers. */
-static int test_large_busy_response(const struct sockaddr_in *addr) {
+/* Stop the listener while queuing the body, so removing the drain must leave
+ * bytes unread at close rather than relying on packet scheduling. */
+static int test_large_busy_response(const struct sockaddr_in *addr,
+                                    pid_t child) {
   int s = socket(AF_INET, SOCK_STREAM, 0);
   if (s < 0)
     return 0;
+  int child_status = 0;
+  if (kill(child, SIGSTOP) != 0 ||
+      waitpid(child, &child_status, WUNTRACED) != child ||
+      !WIFSTOPPED(child_status)) {
+    kill(child, SIGCONT);
+    close(s);
+    return 0;
+  }
   struct timeval timeout = {3, 0};
   setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
   static char body[MAX_HEADERS * 4];
@@ -891,6 +901,8 @@ static int test_large_busy_response(const struct sockaddr_in *addr) {
     else
       sent += (size_t)n;
   }
+  if (kill(child, SIGCONT) != 0)
+    ok = 0;
   size_t used = 0;
   ssize_t n = -1;
   while (ok && used + 1 < sizeof response &&
@@ -937,7 +949,7 @@ static void test_memory_listener(int counter, const char *post) {
             test_tcp_response(&addr, "GET /health HTTP/1.1\r\n\r\n", response,
                               sizeof response) == 200,
         "the listener stays alive and promptly rejects repeated executions");
-  CHECK(test_large_busy_response(&addr),
+  CHECK(test_large_busy_response(&addr, child),
         "a large busy response finishes without TCP reset");
   CHECK(pwrite(counter, "0001048576\n", 11, 0) == 11 &&
             test_tcp_response(&addr, post, response, sizeof response) == 400,
