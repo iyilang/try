@@ -11,8 +11,10 @@
 #include <signal.h>
 #include <stdarg.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <time.h>
 #include <unistd.h>
 
 static int scan_fault;
@@ -142,6 +144,18 @@ static int probe_openat(int fd, const char *name, int flags, ...) {
   return openat(fd, name, flags);
 }
 
+/* The listener deadline is tested without sleeping for a real minute. */
+static volatile long *fake_monotonic_ms;
+static int probe_clock_gettime(clockid_t clock, struct timespec *ts) {
+  if (clock == CLOCK_MONOTONIC && fake_monotonic_ms) {
+    long ms = *fake_monotonic_ms;
+    ts->tv_sec = ms / 1000;
+    ts->tv_nsec = (ms % 1000) * 1000000L;
+    return 0;
+  }
+  return clock_gettime(clock, ts);
+}
+
 #define fstatat probe_fstatat
 #define readdir probe_readdir
 #define open probe_open
@@ -149,9 +163,11 @@ static int probe_openat(int fd, const char *name, int flags, ...) {
 #define syscall probe_syscall
 #define kill probe_kill
 #define poll probe_poll
+#define clock_gettime probe_clock_gettime
 #define main runner_exec_main
 #include "../exec/runner-exec.c"
 #undef main
+#undef clock_gettime
 #undef poll
 #undef kill
 #undef syscall
@@ -851,6 +867,43 @@ static int test_tcp_response(const struct sockaddr_in *addr,
   return status;
 }
 
+/* Send more than MAX_HEADERS so some body bytes remain unread after headers. */
+static int test_large_busy_response(const struct sockaddr_in *addr) {
+  int s = socket(AF_INET, SOCK_STREAM, 0);
+  if (s < 0)
+    return 0;
+  struct timeval timeout = {3, 0};
+  setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+  static char body[MAX_HEADERS * 4];
+  memset(body, 'x', sizeof body);
+  char header[256], response[1024];
+  int h = snprintf(header, sizeof header,
+                   "POST /execute HTTP/1.1\r\nHost: localhost\r\n"
+                   "Content-Length: %zu\r\n\r\n",
+                   sizeof body);
+  int ok = connect(s, (const struct sockaddr *)addr, sizeof *addr) == 0 &&
+           send(s, header, (size_t)h, MSG_NOSIGNAL) == h;
+  size_t sent = 0;
+  while (ok && sent < sizeof body) {
+    ssize_t n = send(s, body + sent, sizeof body - sent, MSG_NOSIGNAL);
+    if (n <= 0)
+      ok = 0;
+    else
+      sent += (size_t)n;
+  }
+  size_t used = 0;
+  ssize_t n = -1;
+  while (ok && used + 1 < sizeof response &&
+         (n = recv(s, response + used, sizeof response - used - 1, 0)) > 0)
+    used += (size_t)n;
+  response[used] = '\0';
+  int status = -1;
+  ok = ok && n == 0 && sscanf(response, "HTTP/1.1 %d", &status) == 1 &&
+       status == 503 && strstr(response, "\r\nRetry-After: 1\r\n");
+  close(s);
+  return ok;
+}
+
 /* Drive the real accept loop with a persistent, initially high counter. */
 static void test_memory_listener(int counter, const char *post) {
   int ls = socket(AF_INET, SOCK_STREAM, 0);
@@ -884,11 +937,90 @@ static void test_memory_listener(int counter, const char *post) {
             test_tcp_response(&addr, "GET /health HTTP/1.1\r\n\r\n", response,
                               sizeof response) == 200,
         "the listener stays alive and promptly rejects repeated executions");
+  CHECK(test_large_busy_response(&addr),
+        "a large busy response finishes without TCP reset");
   CHECK(pwrite(counter, "0001048576\n", 11, 0) == 11 &&
             test_tcp_response(&addr, post, response, sizeof response) == 400,
         "the same listener admits requests once the counter falls");
   kill(child, SIGTERM);
   waitpid(child, NULL, 0);
+}
+
+/* Advance a shared monotonic clock to test the real listener without sleeping.
+ * The counter falls just before the first ceiling, then remains high through
+ * a second ceiling. The parent observes the actual child exit in both cases. */
+static void test_memory_deadline(int counter, const char *post) {
+  volatile long *clock = mmap(NULL, sizeof *clock, PROT_READ | PROT_WRITE,
+                              MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  CHECK(clock != MAP_FAILED, "create the shared pressure clock");
+  if (clock == MAP_FAILED)
+    return;
+  fake_monotonic_ms = clock;
+  *clock = 1000;
+  memory_pressure = 0;
+  int ls = socket(AF_INET, SOCK_STREAM, 0);
+  struct sockaddr_in addr;
+  memset(&addr, 0, sizeof addr);
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  socklen_t addrlen = sizeof addr;
+  int set_up =
+      ls >= 0 && bind(ls, (struct sockaddr *)&addr, sizeof addr) == 0 &&
+      getsockname(ls, (struct sockaddr *)&addr, &addrlen) == 0 &&
+      listen(ls, 8) == 0 && pwrite(counter, "1207959553\n", 11, 0) == 11;
+  CHECK(set_up, "set up the deadline listener");
+  if (!set_up) {
+    if (ls >= 0)
+      close(ls);
+    fake_monotonic_ms = NULL;
+    munmap((void *)clock, sizeof *clock);
+    return;
+  }
+  pid_t child = fork();
+  CHECK(child >= 0, "start the deadline listener");
+  if (child == 0)
+    _exit(serve_loop(ls));
+  close(ls);
+  if (child < 0) {
+    fake_monotonic_ms = NULL;
+    munmap((void *)clock, sizeof *clock);
+    return;
+  }
+  char response[1024];
+  CHECK(test_tcp_response(&addr, post, response, sizeof response) == 503,
+        "pressure starts the recovery clock");
+  *clock = 1000 + MEMORY_PRESSURE_MAX_MS - 1;
+  CHECK(test_tcp_response(&addr, post, response, sizeof response) == 503 &&
+            pwrite(counter, "0001048576\n", 11, 0) == 11 &&
+            test_tcp_response(&addr, post, response, sizeof response) == 400 &&
+            waitpid(child, NULL, WNOHANG) == 0,
+        "a charge settling just before the ceiling keeps the listener alive");
+
+  *clock = 200000;
+  CHECK(pwrite(counter, "1207959553\n", 11, 0) == 11 &&
+            test_tcp_response(&addr, post, response, sizeof response) == 503,
+        "new pressure starts a fresh recovery clock");
+  *clock = 200000 + MEMORY_PRESSURE_MAX_MS - 1;
+  CHECK(test_tcp_response(&addr, post, response, sizeof response) == 503 &&
+            waitpid(child, NULL, WNOHANG) == 0,
+        "the listener remains alive before the recovery ceiling");
+  *clock = 200000 + MEMORY_PRESSURE_MAX_MS;
+  /* Wake the listener if it has not already observed the expired deadline. */
+  (void)test_tcp_response(&addr, post, response, sizeof response);
+  int pfd = (int)syscall(SYS_pidfd_open, child, 0);
+  struct pollfd observed = {pfd, POLLIN, 0};
+  int signalled = pfd >= 0 && poll(&observed, 1, 1500) > 0;
+  int status = 0;
+  if (!signalled)
+    kill(child, SIGTERM);
+  int waited = waitpid(child, &status, 0) == child;
+  CHECK(signalled && waited && WIFEXITED(status) && WEXITSTATUS(status) == 3,
+        "continuous memory pressure replaces the instance at the ceiling");
+  if (pfd >= 0)
+    close(pfd);
+  fake_monotonic_ms = NULL;
+  memory_pressure = 0;
+  munmap((void *)clock, sizeof *clock);
 }
 
 static void test_memory_admission(void) {
@@ -901,6 +1033,7 @@ static void test_memory_admission(void) {
   int previous = memory_usage_fd;
   int old_ready = ready, old_reap = reap_failed, old_wipe = wipe_failed;
   int old_unsafe = unsafe_mode, old_pressure = memory_pressure;
+  long old_since = memory_pressure_since;
   memory_usage_fd = fd;
   ready = 1;
   reap_failed = wipe_failed = unsafe_mode = memory_pressure = 0;
@@ -922,6 +1055,7 @@ static void test_memory_admission(void) {
             !memory_pressure && !reap_failed,
         "when the counter falls, executions reach normal request validation");
   test_memory_listener(fd, post);
+  test_memory_deadline(fd, post);
   close(fd);
   CHECK(test_http_response(post, response, sizeof response) == 503 &&
             reap_failed && !strstr(response, "\r\nRetry-After:") &&
@@ -933,6 +1067,7 @@ static void test_memory_admission(void) {
   wipe_failed = old_wipe;
   unsafe_mode = old_unsafe;
   memory_pressure = old_pressure;
+  memory_pressure_since = old_since;
 }
 
 static void test_scratch_tree(void) {

@@ -7,7 +7,7 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/test" "$tmp/exec"
 cp "$here/test/unit.c" "$tmp/test/unit.c"
 
-for mutant in control directory filesystem accounting hybrid pressure; do
+for mutant in control directory filesystem accounting hybrid pressure ceiling drain; do
   python3 - "$here/exec/runner-exec.c" "$tmp/exec/runner-exec.c" "$mutant" <<'PY'
 import hashlib
 import pathlib
@@ -29,7 +29,11 @@ mutations = {
         "static int memory_accounting_proof(const char *dir) {\n  return 0;",
     ),
     "hybrid": ("if (is_v1 || !v1)", "if (1)"),
-    "pressure": ("memory_pressure = bytes > BUDGET_MEMORY_BYTES;", "memory_pressure = 0;"),
+    "pressure": ("if (bytes <= BUDGET_MEMORY_BYTES)", "if (1 || bytes <= BUDGET_MEMORY_BYTES)"),
+    "ceiling": ("if (now - memory_pressure_since >= MEMORY_PRESSURE_MAX_MS)",
+                "if (0 && now - memory_pressure_since >= MEMORY_PRESSURE_MAX_MS)"),
+    "drain": ("static void drain_busy_body(int fd, size_t remaining) {",
+              "static void drain_busy_body(int fd, size_t remaining) {\n  return;"),
 }
 needle, replacement = mutations[sys.argv[3]]
 if source.count(needle) != 1:
@@ -50,6 +54,8 @@ PY
     accounting) expected='boot refuses a counter that never charges allocations' ;;
     hybrid) expected='v1 memory takes precedence when a v2 entry follows' ;;
     pressure) expected='above budget returns 503 with Retry-After and keeps the instance' ;;
+    ceiling) expected='continuous memory pressure replaces the instance at the ceiling' ;;
+    drain) expected='a large busy response finishes without TCP reset' ;;
   esac
   if RUNNER_MEMORY_UNIT_ONLY=1 "$tmp/unit" >"$tmp/output" 2>&1; then
     echo "FAIL: $mutant mutation passed" >&2

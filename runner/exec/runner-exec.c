@@ -106,6 +106,10 @@
 #define BUDGET_MEMORY_BYTES (1152ULL << 20)
 /* Recheck charged memory while the instance is refusing new executions. */
 #define MEMORY_RECHECK_MS 1000
+/* Gen1 retained a 250 MiB charge for at least 8 seconds in the observed
+ * sample. Allow 60 seconds before replacing an instance that cannot recover. */
+#define MEMORY_PRESSURE_MAX_MS 60000L
+#define BUSY_DRAIN_MS 250L
 #define BUDGET_SCRATCH_BYTES (256ULL << 20)
 #define BUDGET_SCRATCH_INODES 8192ULL
 
@@ -827,10 +831,10 @@ static int memory_accounting_proof(const char *dir) {
   return ok ? 0 : -1;
 }
 
-/* A high charge is not an isolation failure. Keep the instance available for
- * health checks, refuse executions quickly, and recheck until pages are
- * released or reused. A counter that cannot be read is an isolation failure. */
+/* Keep the listener available during a temporary high charge. Replace the
+ * instance if every observed sample stays high for the recovery ceiling. */
 static int memory_pressure = 0;
+static long memory_pressure_since = 0;
 static int sample_memory_pressure(void) {
   if (unsafe_mode)
     return 0;
@@ -839,8 +843,17 @@ static int sample_memory_pressure(void) {
     reap_failed = 1;
     return -1;
   }
-  memory_pressure = bytes > BUDGET_MEMORY_BYTES;
-  return memory_pressure;
+  if (bytes <= BUDGET_MEMORY_BYTES) {
+    memory_pressure = 0;
+    return 0;
+  }
+  long now = now_ms();
+  if (!memory_pressure)
+    memory_pressure_since = now;
+  memory_pressure = 1;
+  if (now - memory_pressure_since >= MEMORY_PRESSURE_MAX_MS)
+    return 2;
+  return 1;
 }
 
 struct scratch_baseline {
@@ -2362,6 +2375,32 @@ static void respond_memory_busy(int fd) {
   send_all(fd, body, sizeof body - 1);
 }
 
+/* Drain a bounded request body before a busy response so closing the socket
+ * does not discard the 503 via TCP reset. A slow sender cannot hold the sole
+ * runner indefinitely. Bytes already received with the headers need no read. */
+static void drain_busy_body(int fd, size_t remaining) {
+  char buf[8192];
+  long deadline = now_ms() + BUSY_DRAIN_MS;
+  while (remaining) {
+    long left = deadline - now_ms();
+    if (left <= 0)
+      return;
+    struct pollfd input = {fd, POLLIN, 0};
+    int n = poll(&input, 1, (int)left);
+    if (n < 0 && errno == EINTR)
+      continue;
+    if (n <= 0)
+      return;
+    size_t want = remaining < sizeof buf ? remaining : sizeof buf;
+    ssize_t got = recv(fd, buf, want, MSG_DONTWAIT);
+    if (got < 0 && (errno == EINTR || errno == EAGAIN))
+      continue;
+    if (got <= 0)
+      return;
+    remaining -= (size_t)got;
+  }
+}
+
 /* Reads until n bytes arrive or the peer stops. Returns the count read. */
 static size_t read_full(int fd, char *p, size_t n) {
   size_t off = 0;
@@ -2734,6 +2773,10 @@ static void handle(int fd) {
                   "instance is not clean, replace it");
     return;
   }
+  if (clen <= 0 || clen > (long)MAX_BODY) {
+    respond_error(fd, 413, "Payload Too Large", "body size out of range");
+    return;
+  }
   int pressure = sample_memory_pressure();
   if (pressure < 0) {
     respond_error(fd, 503, "Service Unavailable",
@@ -2741,11 +2784,10 @@ static void handle(int fd) {
     return;
   }
   if (pressure) {
+    size_t have = hlen - (size_t)(body_start - head);
+    if (have < (size_t)clen)
+      drain_busy_body(fd, (size_t)clen - have);
     respond_memory_busy(fd);
-    return;
-  }
-  if (clen <= 0 || clen > (long)MAX_BODY) {
-    respond_error(fd, 413, "Payload Too Large", "body size out of range");
     return;
   }
 
@@ -2862,9 +2904,13 @@ static int serve_loop(int ls) {
         fail("poll");
       }
       if (n == 0) {
-        if (sample_memory_pressure() < 0) {
-          fprintf(stderr, "runner-exec: cgroup memory accounting unreadable, "
-                          "exiting so the instance is replaced\n");
+        int pressure = sample_memory_pressure();
+        if (pressure < 0 || pressure == 2) {
+          fprintf(stderr,
+                  "runner-exec: cgroup memory %s, "
+                  "exiting so the instance is replaced\n",
+                  pressure < 0 ? "accounting unreadable"
+                               : "pressure persisted");
           return 3;
         }
         continue;
@@ -2891,9 +2937,12 @@ static int serve_loop(int ls) {
                       "exiting so the instance is replaced\n");
       return 3;
     }
-    if (sample_memory_pressure() < 0) {
-      fprintf(stderr, "runner-exec: cgroup memory accounting unreadable, "
-                      "exiting so the instance is replaced\n");
+    int pressure = sample_memory_pressure();
+    if (pressure < 0 || pressure == 2) {
+      fprintf(stderr,
+              "runner-exec: cgroup memory %s, "
+              "exiting so the instance is replaced\n",
+              pressure < 0 ? "accounting unreadable" : "pressure persisted");
       return 3;
     }
   }
