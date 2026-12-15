@@ -142,7 +142,7 @@ before_all do |env|
   env.response.headers["X-Content-Type-Options"] = "nosniff"
   env.response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
   env.response.headers["X-Robots-Tag"] = "noindex, nofollow" if CONFIG.robots_noindex
-  env.response.headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+  env.response.headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 end
 
 get "/" do |env|
@@ -349,6 +349,30 @@ def post_only_path?(raw : String) : Bool
 end
 
 APP_JS = File.read("web/app.js")
+SITE_CSS = File.read("web/site.css")
+MASCOT = File.read("web/mascot.webp")
+MONA = File.read("web/mona.woff2")
+MONO = File.read("web/mono.woff2")
+
+get "/assets/site.css" do |env|
+  env.response.content_type = "text/css; charset=utf-8"
+  SITE_CSS
+end
+
+get "/assets/mascot.webp" do |env|
+  env.response.content_type = "image/webp"
+  MASCOT
+end
+
+get "/assets/mona.woff2" do |env|
+  env.response.content_type = "font/woff2"
+  MONA
+end
+
+get "/assets/mono.woff2" do |env|
+  env.response.content_type = "font/woff2"
+  MONO
+end
 
 get "/assets/app.js" do |env|
   env.response.content_type = "text/javascript; charset=utf-8"

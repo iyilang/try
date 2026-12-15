@@ -10,6 +10,30 @@ BASE = "https://iyi-try.web.app"
 OPENAPI = File.read("openapi/openapi.json")
 PAGES = load_pages("content", api_body(OPENAPI), COMPILER)
 
+header = File.read("web/header.html")
+nav_items = [
+  "<a href=\"https://iyi.dev/why/\">Why iyi</a>",
+  "<a href=\"https://guides.iyi.dev/\">Guides</a>",
+  "<a href=\"https://iyi.dev/agents/\">Agents</a>",
+  "<a href=\"https://iyi.dev/blog/\">Blog</a>",
+  "<a href=\"https://iyi.dev/install/\">Install</a>",
+  "<a href=\"https://try.iyi.dev/\" aria-current=\"page\">Try</a>",
+  "<a href=\"https://docs.iyi.dev/\">Docs</a>",
+  "<a href=\"https://packs.iyi.dev/\">Packages</a>",
+  "<a href=\"https://forum.iyi.dev/\">Forum</a>",
+  "<a href=\"https://github.com/iyilang/iyi\">GitHub</a>",
+]
+previous = 0
+nav_items.each do |item|
+  pieces = header.split(item)
+  assert pieces.size == 2
+  position = pieces[0].size
+  assert position >= previous
+  previous = position
+end
+assert header.split("<li>").size == 11
+assert render_path(PAGES, BASE, "/", nil).body.includes?(header)
+
 # Negotiation (C-T 2): Markdown needs a q above zero and at least HTML's; */* is HTML.
 assert wants_markdown?("text/markdown")
 assert wants_markdown?("text/x-markdown")
