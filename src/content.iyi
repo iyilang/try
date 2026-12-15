@@ -44,8 +44,10 @@ pub struct Page
       "<meta name=\"description\" content=\"" + escape_html(@description) + "\">\n" +
       "<link rel=\"canonical\" href=\"" + base + @path + "\">\n" +
       "<link rel=\"alternate\" type=\"text/markdown\" href=\"" + markdown_path(@path) + "\">\n" +
+      "<link rel=\"stylesheet\" href=\"/assets/site.css\">\n" +
       "<script src=\"/assets/app.js\" defer></script>\n" +
-      "</head>\n<body>\n<a href=\"#main\">Skip to content</a>\n<main id=\"main\">\n" +
+      "</head>\n<body>\n<a class=\"skip\" href=\"#main\">Skip to content</a>\n" +
+      File.read("web/header.html") + "<main id=\"main\">\n" +
       @rendered + "</main>\n</body>\n</html>\n"
   end
 end
