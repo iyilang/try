@@ -50,6 +50,7 @@ jobs:
       - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
         with:
           scope: ci
+          matrix: ${{ matrix.layout }}
       - name: Unit checks (AddressSanitizer and UBSan)
         shell: stoop sh {0}
         run: bash runner/ci/unit.sh
