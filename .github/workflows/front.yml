@@ -99,8 +99,10 @@ jobs:
           iyi build try.iyi -o front
           PORT=18431 PUBLIC_BASE_URL=http://127.0.0.1:18431 RUNNER_AUTH=none RUNNER_URL=http://127.0.0.1:9 SPEC_PATH=$HOME/.iyi/share/iyi/SPEC.md ./front > front.log 2>&1 &
           for i in $(seq 30); do curl -sf http://127.0.0.1:18431/health && break; sleep 1; done
-      # This connects to the front started in the preceding step.
+      # These checks depend on a service started outside their traced commands.
       - name: Agent smoke over the sitemap, llms.txt and problem types
+        env:
+          STOOP_FULL: "1"
         shell: stoop sh {0}
         run: node tools/agent-smoke.mjs http://127.0.0.1:18431
       - name: MCP JSON-RPC smoke, route and schema parity
@@ -111,6 +113,8 @@ jobs:
         run: node ci/identity-smoke.mjs ./front
       # The front service was started by a preceding step.
       - name: Refusals never reach the runner
+        env:
+          STOOP_FULL: "1"
         shell: stoop sh {0}
         run: |
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18431/api/v1/run -H 'Content-Type: text/plain' --data 'puts 1')" = 415
