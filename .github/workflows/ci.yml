@@ -24,6 +24,8 @@ jobs:
       - name: Install GNU time
         run: sudo apt-get install -y time
       - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: ci
       - name: Measure iyi 0.22.0 on Linux
         shell: stoop sh {0}
         run: bash ci/toolchain-probe.sh
@@ -46,6 +48,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+        with:
+          scope: ci
       - name: Unit checks (AddressSanitizer and UBSan)
         shell: stoop sh {0}
         run: bash runner/ci/unit.sh
