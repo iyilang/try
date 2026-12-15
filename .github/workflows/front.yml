@@ -10,15 +10,13 @@ on:
     branches: [main, feat/front]
   pull_request:
 
-# Stoop is not wired here yet: no pinned stoop release has been verified for
-# this repository. These jobs use the plain pinned iyi installer, as modproxy
-# does. Wiring stoop is a follow-up.
-
 jobs:
   unit:
     runs-on: ubuntu-24.04
+    # No cloud trust found in this repository.
     permissions:
       contents: read
+      id-token: write
     env:
       IYI_VERSION: 0.22.0
     steps:
@@ -27,22 +25,32 @@ jobs:
         run: |
           bash tools/install-iyi.sh
           true
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+      # This step populates a module cache needed by subsequent steps.
       - name: "Warm the module cache (one fetch before the tests)"
         run: iyi build try.iyi -o /tmp/front-warm
       - name: "Unit tests (serial: one module fetch at a time)"
+        shell: stoop sh {0}
         run: iyi test -p 1 src/limits_test.iyi src/cache_key_test.iyi src/service_test.iyi src/request_test.iyi src/governor_test.iyi src/content_test.iyi
       - name: Build the front
+        shell: stoop sh {0}
         run: iyi build try.iyi -o front
       - name: Route parity between the index, the code list and OpenAPI
+        shell: stoop sh {0}
         run: bash tools/route-parity.sh
 
   openapi:
     runs-on: ubuntu-24.04
+    # No cloud trust found in this repository.
     permissions:
       contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+      # The unpinned npm download means the command must run when network is used.
       - name: Lint the OpenAPI document
+        shell: stoop sh {0}
         run: npx --yes @redocly/cli@latest lint --format=stylish openapi/openapi.json
 
   image:
@@ -51,8 +59,10 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+      # The image is consumed from Docker's image store in the next step.
       - name: "Build the front image (compiles, and checks every example's recorded output)"
         run: docker build -t try-front:ci .
+      # Docker uses a daemon outside stoop's traced process tree.
       - name: The image runs as uid 10001 and has no tools or runner code in it
         run: |
           docker run --rm --entrypoint sh try-front:ci -c 'test "$(id -u)" = 10001'
@@ -61,8 +71,10 @@ jobs:
   agent-smoke:
     runs-on: ubuntu-24.04
     needs: [unit]
+    # No cloud trust found in this repository.
     permissions:
       contents: read
+      id-token: write
     env:
       IYI_VERSION: 0.22.0
     steps:
@@ -74,24 +86,34 @@ jobs:
         run: |
           bash tools/install-iyi.sh
           true
+      - uses: jwaldrip/stoop@3ee92eb59799621effc4717461ef85944ed4af78 # v0.17.0
+      # This step starts a service consumed by the checks below.
       - name: "Build and start the front (no runner; only read surfaces and refusals are exercised)"
         run: |
           iyi build try.iyi -o front
           PORT=18431 PUBLIC_BASE_URL=http://127.0.0.1:18431 RUNNER_AUTH=none RUNNER_URL=http://127.0.0.1:9 SPEC_PATH=$HOME/.iyi/share/iyi/SPEC.md ./front > front.log 2>&1 &
           for i in $(seq 30); do curl -sf http://127.0.0.1:18431/health && break; sleep 1; done
+      # This connects to the front started in the preceding step.
       - name: Agent smoke over the sitemap, llms.txt and problem types
+        shell: stoop sh {0}
         run: node tools/agent-smoke.mjs http://127.0.0.1:18431
       - name: MCP JSON-RPC smoke, route and schema parity
+        shell: stoop sh {0}
         run: node ci/mcp-smoke.mjs ./front
       - name: Shared identity and bearer result isolation
+        shell: stoop sh {0}
         run: node ci/identity-smoke.mjs ./front
+      # The front service was started by a preceding step.
       - name: Refusals never reach the runner
+        shell: stoop sh {0}
         run: |
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18431/api/v1/run -H 'Content-Type: text/plain' --data 'puts 1')" = 415
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18431/api/v1/run -H 'Content-Type: application/json' -d '{"source":')" = 400
+      # This request creates the log input for the following check.
       - name: Path canary never reaches the front's log
         run: curl -s -o /dev/null "http://127.0.0.1:18431/CANARY-7f3a-path" || true
       - name: Front log never contains the source
+        shell: stoop sh {0}
         run: '! grep -q "CANARY-7f3a" front.log'
 
   runner-leg:
@@ -117,6 +139,7 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "::notice title=runner image not available::the pinned commit has no runner/Dockerfile; the confined runner leg is skipped and remains unverified"
           fi
+      # The image is consumed from Docker's image store in a later step.
       - name: Build R1's runner image
         if: steps.probe.outputs.present == 'true'
         run: docker build -t try-runner:ci -f runner-src/runner/Dockerfile runner-src
@@ -125,6 +148,7 @@ jobs:
         run: |
           bash tools/install-iyi.sh
           true
+      # The Docker daemon and server started here provide state outside stoop.
       - name: One program through the front to the confined runner
         if: steps.probe.outputs.present == 'true'
         run: |
