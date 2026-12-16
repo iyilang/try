@@ -15,6 +15,10 @@ import src/jsonx::{str_of, hash_of}
 # A page's HTML and its Markdown come from one body. The Markdown twin is
 # byte-identical whether asked for at `R.md` or by `Accept` on `R`.
 
+CHROME_HEAD = File.read("web/chrome/head.html").gsub("{{chrome}}", "/chrome")
+CHROME_MASTHEAD = File.read("web/chrome/masthead.html").gsub("{{chrome}}", "/chrome").gsub("data-nav=\"try\"", "data-nav=\"try\" aria-current=\"page\"")
+CHROME_FOOTER = File.read("web/chrome/footer.html").gsub("{{chrome}}", "/chrome").gsub("{{footer}}", "<a href=\"/about\">About this playground</a> <a href=\"/api\">API</a>")
+
 pub struct Page
   getter path : String
   getter title : String
@@ -41,14 +45,14 @@ pub struct Page
     "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n" +
       "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n" +
       "<title>" + escape_html(@path == "/" ? @title : @title + " · iyi try") + "</title>\n" +
+      CHROME_HEAD +
       "<meta name=\"description\" content=\"" + escape_html(@description) + "\">\n" +
       "<link rel=\"canonical\" href=\"" + base + @path + "\">\n" +
       "<link rel=\"alternate\" type=\"text/markdown\" href=\"" + markdown_path(@path) + "\">\n" +
       "<link rel=\"stylesheet\" href=\"/assets/site.css\">\n" +
       "<script src=\"/assets/app.js\" defer></script>\n" +
-      "</head>\n<body>\n<a class=\"skip\" href=\"#main\">Skip to content</a>\n" +
-      File.read("web/header.html") + "<main id=\"main\">\n" +
-      @rendered + "</main>\n</body>\n</html>\n"
+      "</head>\n<body>\n" + CHROME_MASTHEAD + "<main id=\"main\">\n" +
+      @rendered + "</main>\n" + CHROME_FOOTER + "</body>\n</html>\n"
   end
 end
 

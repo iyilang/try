@@ -7,6 +7,7 @@ module try
 import web/iyi_web/dsl::*
 import web/iyi_web/config::*
 import web/iyi_web/context::{Context}
+import web/iyi_web/store::{HashStore}
 import src/config::{FrontConfig}
 import src/cache::{Cache, Recorded}
 import src/governor::{Governor}
@@ -350,28 +351,54 @@ end
 
 APP_JS = File.read("web/app.js")
 SITE_CSS = File.read("web/site.css")
-MASCOT = File.read("web/mascot.webp")
-MONA = File.read("web/mona.woff2")
-MONO = File.read("web/mono.woff2")
+def load_chrome_assets : HashStore(String, String)
+  assets = HashStore(String, String).new
+  files = [
+    "chrome.css", "fonts.css", "tokens.css", "chrome.js", "theme.js",
+    "favicon-32.png", "apple-touch-icon.png",
+    "mascot-28.webp", "mascot-28@2x.webp", "mascot-40.webp", "mascot-40@2x.webp",
+    "fonts/mona-sans-latin-wdth-normal.woff2", "fonts/mona-sans-latin-ext-wdth-normal.woff2",
+    "fonts/jetbrains-mono-latin-wght-normal.woff2", "fonts/jetbrains-mono-latin-ext-wght-normal.woff2",
+    "fonts/OFL-Mona-Sans.txt", "fonts/OFL-JetBrains-Mono.txt",
+  ]
+  files.each do |file|
+    contents = File.read("web/chrome/" + file)
+    assets.update { |stored| stored[file] = contents; nil }
+  end
+  assets
+end
+
+CHROME_ASSETS = load_chrome_assets
 
 get "/assets/site.css" do |env|
   env.response.content_type = "text/css; charset=utf-8"
   SITE_CSS
 end
 
-get "/assets/mascot.webp" do |env|
-  env.response.content_type = "image/webp"
-  MASCOT
-end
-
-get "/assets/mona.woff2" do |env|
-  env.response.content_type = "font/woff2"
-  MONA
-end
-
-get "/assets/mono.woff2" do |env|
-  env.response.content_type = "font/woff2"
-  MONO
+get "/chrome/*file" do |env|
+  file = env.params.url["file"]
+  asset = CHROME_ASSETS[file]?
+  if asset
+    if file.ends_with?(".css")
+      env.response.content_type = "text/css; charset=utf-8"
+    elsif file.ends_with?(".js")
+      env.response.content_type = "text/javascript; charset=utf-8"
+    elsif file.ends_with?(".woff2")
+      env.response.content_type = "font/woff2"
+    elsif file.ends_with?(".webp")
+      env.response.content_type = "image/webp"
+    elsif file.ends_with?(".png")
+      env.response.content_type = "image/png"
+    else
+      env.response.content_type = "text/plain; charset=utf-8"
+    end
+    env.response.headers["Cache-Control"] = file.ends_with?(".css") || file.ends_with?(".js") ? "public, max-age=300, s-maxage=600" : "public, max-age=86400"
+    asset
+  else
+    env.response.status_code = 404
+    env.response.headers["Cache-Control"] = "no-store"
+    "Not found"
+  end
 end
 
 get "/assets/app.js" do |env|

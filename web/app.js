@@ -1,26 +1,6 @@
 // Program output is untrusted and is written with textContent only.
 (function () {
   "use strict";
-  var masthead = document.getElementById("masthead");
-  var menu = document.querySelector(".menu-toggle");
-  var theme = document.querySelector(".scheme-toggle");
-  if (masthead && menu && theme) {
-    try {
-      if (localStorage.getItem("iyi-theme") === "light") document.documentElement.dataset.theme = "light";
-    } catch (_) {}
-    masthead.dataset.js = "true";
-    menu.addEventListener("click", function () {
-      var open = masthead.dataset.open !== "true";
-      masthead.dataset.open = String(open);
-      menu.setAttribute("aria-expanded", String(open));
-      menu.setAttribute("aria-label", open ? "Close menu" : "Open menu");
-    });
-    theme.addEventListener("click", function () {
-      var light = document.documentElement.dataset.theme !== "light";
-      document.documentElement.dataset.theme = light ? "light" : "dark";
-      try { localStorage.setItem("iyi-theme", light ? "light" : "dark"); } catch (_) {}
-    });
-  }
   var source = document.getElementById("source");
   var run = document.getElementById("run");
   var out = document.getElementById("out");
