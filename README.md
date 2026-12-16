@@ -1,6 +1,6 @@
 # try
 
-[![Net CI time saved in this repository over the last 30 days](https://metrics.stoop.build/b/g7f5yhoy6uztjwwos7h6lpq63d.svg)](https://stoop.build/docs/privacy.html#totals)
+[![Net CI time saved in this repository over the last 30 days](https://metrics.stoop.build/b/g7f5yhoy6uztjwwos7h6lpq63d.svg)](https://metrics.stoop.build/r/g7f5yhoy6uztjwwos7h6lpq63d)
 
 The try front for iyi: a playground and a JSON API that compile and run iyi programs in a sandbox, explain their errors from the release's own SPEC, and serve every page as Markdown for agents.
 
