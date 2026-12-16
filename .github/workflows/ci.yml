@@ -14,12 +14,20 @@ jobs:
   # numbers from this runner, not from the Mac. Replaced by the confinement job.
   toolchain-probe:
     runs-on: ubuntu-latest
+    # No cloud trust found in this repository.
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Install GNU time
         run: sudo apt-get install -y time
+      - uses: jwaldrip/stoop@fa95fd8daf56ee4ce8a46ba8b9eb71eb43e8dfa3 # v0.17.1
+        with:
+          scope: ci
       - name: Measure iyi 0.22.0 on Linux
+        shell: stoop sh {0}
         run: bash ci/toolchain-probe.sh
 
   # Builds the runner image, checks the boot gate, and runs one confined
@@ -32,20 +40,33 @@ jobs:
     env:
       RUNNER_LAYOUT: ${{ matrix.layout }}
     runs-on: ubuntu-latest
+    # No cloud trust found in this repository.
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - uses: jwaldrip/stoop@fa95fd8daf56ee4ce8a46ba8b9eb71eb43e8dfa3 # v0.17.1
+        with:
+          scope: ci
+          matrix: ${{ matrix.layout }}
       - name: Unit checks (AddressSanitizer and UBSan)
+        shell: stoop sh {0}
         run: bash runner/ci/unit.sh
       - name: Memory guard mutation checks
         if: matrix.layout == 'dedicated'
+        shell: stoop sh {0}
         run: bash runner/ci/memory-mutants.sh
+      # The build supplies an image in Docker's store for subsequent steps.
       - name: Build runner image
         run: docker build -f runner/Dockerfile -t try-runner:ci .
+      # Docker-based checks use a daemon outside stoop's traced process tree.
       - name: Smoke the image
         run: bash runner/ci/smoke.sh try-runner:ci
       - name: Confinement proof (negative control and confined legs)
         run: bash runner/ci/confinement.sh try-runner:ci
+      # Measurement produces the file uploaded and published by subsequent steps.
       - name: Measure every program through the confined runner
         run: bash runner/ci/measure.sh try-runner:ci measure.md
       - name: Publish the measurement table
