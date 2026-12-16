@@ -11,6 +11,20 @@ on:
   pull_request:
 
 jobs:
+  chrome:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jwaldrip/stoop@fa95fd8daf56ee4ce8a46ba8b9eb71eb43e8dfa3 # v0.17.1
+        with:
+          scope: ci
+      - name: Check vendored chrome
+        shell: stoop sh {0}
+        run: sh web/chrome/sync.sh check web/chrome web/site.css
+
   unit:
     runs-on: ubuntu-24.04
     # No cloud trust found in this repository.
