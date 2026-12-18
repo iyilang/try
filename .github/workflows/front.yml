@@ -18,7 +18,7 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v4
-      - uses: jwaldrip/stoop@a1d92c30808106ded53e4ab19465766fa5f3d659 # v0.18.0
+      - uses: jwaldrip/stoop@v0
         with:
           scope: ci
       - name: Check vendored chrome
@@ -39,7 +39,7 @@ jobs:
         run: |
           bash tools/install-iyi.sh
           true
-      - uses: jwaldrip/stoop@a1d92c30808106ded53e4ab19465766fa5f3d659 # v0.18.0
+      - uses: jwaldrip/stoop@v0
         with:
           scope: ci
       # This step populates a module cache needed by subsequent steps.
@@ -63,7 +63,7 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v4
-      - uses: jwaldrip/stoop@a1d92c30808106ded53e4ab19465766fa5f3d659 # v0.18.0
+      - uses: jwaldrip/stoop@v0
         with:
           scope: ci
       # The unpinned npm download means the command must run when network is used.
@@ -104,7 +104,7 @@ jobs:
         run: |
           bash tools/install-iyi.sh
           true
-      - uses: jwaldrip/stoop@a1d92c30808106ded53e4ab19465766fa5f3d659 # v0.18.0
+      - uses: jwaldrip/stoop@v0
         with:
           scope: ci
       # This step starts a service consumed by the checks below.
