@@ -16,6 +16,31 @@ assert html.includes?("<footer class=\"iyi-colophon\">")
 assert html.includes?("<a href=\"/about\">About this playground</a>")
 assert html.includes?("<a href=\"/api\">API</a>")
 
+# The page is laid out with the kit's classes, and the kit's stylesheets load before the site's own.
+assert html.includes?("<main id=\"main\" class=\"iyi-wrap\">")
+assert html.includes?("<div class=\"iyi-prose\">")
+assert html.includes?("<h1 class=\"iyi-h1\">iyi try</h1>")
+assert html.split("href=\"/assets/site.css\"")[0].includes?("href=\"/chrome/content.css\"")
+
+# The playground script finds its controls by id; a page that loses one leaves Run doing nothing.
+assert html.includes?("<textarea id=\"source\"")
+assert html.includes?("<label for=\"source\">")
+assert html.includes?("<button type=\"button\" id=\"run\" class=\"iyi-button iyi-button--brand\"")
+assert html.includes?("<p id=\"status\" role=\"status\"")
+assert html.includes?("<pre id=\"out\"")
+
+# The CSP allows only same-origin scripts and styles, so no page may carry an inline one.
+def assert_csp_clean(page_html : String) : Nil
+  assert !page_html.includes?("<style")
+  assert !page_html.includes?(" style=\"")
+  parts = page_html.split("<script")
+  index = 1
+  while index < parts.size
+    assert parts[index].starts_with?(" src=\"/") || parts[index].starts_with?(" defer src=\"/")
+    index += 1
+  end
+end
+
 # Negotiation (C-T 2): Markdown needs a q above zero and at least HTML's; */* is HTML.
 assert wants_markdown?("text/markdown")
 assert wants_markdown?("text/x-markdown")
@@ -62,7 +87,15 @@ pages_listed.each do |page|
   assert llms.includes?(BASE + markdown_path(page.path))
   assert render_path(PAGES, BASE, markdown_path(page.path).gsub(BASE, ""), nil).status == 200
   assert sitemap(PAGES, BASE).includes?("<loc>" + BASE + page.path + "</loc>")
+  # Each page has exactly one h1, in the kit's heading scale: the title the page template
+  # writes, or the heading a body that opens with one already renders.
+  page_html = render_path(PAGES, BASE, page.path, nil).body
+  assert page_html.split("<h1").size == 2
+  assert page_html.includes?("<h1 class=\"iyi-h1\">")
+  assert_csp_clean(page_html)
 end
+assert missing.body.split("<h1").size == 2
+assert_csp_clean(missing.body)
 assert llms_full(PAGES, BASE).includes?("# API reference")
 
 # The API reference is generated from the OpenAPI document: every path it lists is in the page.

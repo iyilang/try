@@ -3,13 +3,20 @@
 Type an iyi program, run it, and read the output. The program compiles and runs on the sandbox, with the same compiler as the release.
 
 <form id="try">
-<label for="source">Program</label>
-<textarea id="source" rows="12" cols="80">puts "hello, iyi"
+<div class="iyi-code try-editor">
+<div class="iyi-code-head"><label for="source">Program</label></div>
+<textarea id="source" rows="12" cols="80" spellcheck="false" autocapitalize="off" autocomplete="off">puts "hello, iyi"
 </textarea>
-<button type="button" id="run" aria-keyshortcuts="Control+Enter Meta+Enter">Run</button>
-</form>
+</div>
+<div class="try-run">
+<button type="button" id="run" class="iyi-button iyi-button--brand" aria-keyshortcuts="Control+Enter Meta+Enter">Run</button>
 <p id="status" role="status" aria-live="polite"></p>
+</div>
+</form>
+<div class="iyi-code">
+<div class="iyi-code-head"><span>Output</span></div>
 <pre id="out" tabindex="0" aria-label="Output"></pre>
+</div>
 
 ## Run from the browser
 

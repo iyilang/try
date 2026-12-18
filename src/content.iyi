@@ -41,6 +41,17 @@ pub struct Page
     "# " + @title + "\n\nSource: " + base + path + "\n\n" + @body
   end
 
+  # The page's one h1, in the kit's heading scale. A body that opens with its own
+  # `# ` heading already renders one, so that one takes the class; every other
+  # page gets its title, which the Markdown twin carries as its first line.
+  def headed : String
+    if @rendered.starts_with?("<h1>")
+      "<h1 class=\"iyi-h1\">" + @rendered[4, @rendered.size - 4]
+    else
+      "<h1 class=\"iyi-h1\">" + escape_html(@title) + "</h1>\n" + @rendered
+    end
+  end
+
   def html(base : String) : String
     "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n" +
       "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n" +
@@ -51,8 +62,8 @@ pub struct Page
       "<link rel=\"alternate\" type=\"text/markdown\" href=\"" + markdown_path(@path) + "\">\n" +
       "<link rel=\"stylesheet\" href=\"/assets/site.css\">\n" +
       "<script src=\"/assets/app.js\" defer></script>\n" +
-      "</head>\n<body>\n" + CHROME_MASTHEAD + "<main id=\"main\">\n" +
-      @rendered + "</main>\n" + CHROME_FOOTER + "</body>\n</html>\n"
+      "</head>\n<body>\n" + CHROME_MASTHEAD + "<main id=\"main\" class=\"iyi-wrap\">\n<div class=\"iyi-prose\">\n" +
+      headed + "</div>\n</main>\n" + CHROME_FOOTER + "</body>\n</html>\n"
   end
 end
 

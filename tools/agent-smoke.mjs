@@ -42,11 +42,42 @@ for (const path of problemTypes) {
   if (res.status !== 200) fail(`problem type page ${path} answers ${res.status}`);
 }
 
+// Every asset a page names resolves: the kit's stylesheets, scripts, fonts and
+// icons under /chrome, and the site's own under /assets, then whatever those
+// stylesheets name in turn. A file the front does not serve answers the 404 page,
+// which is HTML, so a stylesheet the kit's head names but the front forgot breaks
+// every page without any other check noticing.
+const assets = new Set();
+const pending = [];
+const note = (ref, from) => {
+  const url = new URL(ref, from);
+  if (url.origin !== new URL(base).origin) return;
+  if (!url.pathname.startsWith("/chrome/") && !url.pathname.startsWith("/assets/")) return;
+  if (assets.has(url.pathname)) return;
+  assets.add(url.pathname);
+  pending.push(url.pathname);
+};
+const home = (await get(base + "/")).body;
+for (const [, ref] of home.matchAll(/\b(?:href|src)="([^"]+)"/g)) note(ref, base + "/");
+for (const [, list] of home.matchAll(/\bsrcset="([^"]+)"/g)) {
+  for (const entry of list.split(",")) note(entry.trim().split(/\s+/)[0], base + "/");
+}
+while (pending.length > 0) {
+  const path = pending.shift();
+  const res = await get(base + path);
+  if (res.status !== 200) fail(`asset ${path} answers ${res.status}`);
+  else if (res.type.startsWith("text/html")) fail(`asset ${path} answers a page, not the file`);
+  else if (res.body.length === 0) fail(`asset ${path} is empty`);
+  if (res.type.startsWith("text/css")) {
+    for (const [, ref] of res.body.matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/g)) note(ref, base + path);
+  }
+}
+
 const refused = await get(base + "/api/v1/run", null);
 if (refused.status !== 405) fail(`GET /api/v1/run answers ${refused.status}, expected 405`);
 const type = JSON.parse(refused.body).type;
 const typePage = await get(type + ".md");
 if (typePage.status !== 200) fail(`problem type ${type} answers ${typePage.status}`);
 
-console.log(`agent smoke: ${locs.length} pages, ${links.length} llms.txt links, ${failures} failures`);
+console.log(`agent smoke: ${locs.length} pages, ${links.length} llms.txt links, ${assets.size} assets, ${failures} failures`);
 process.exit(failures === 0 ? 0 : 1);

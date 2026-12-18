@@ -21,9 +21,11 @@ jobs:
       - uses: jwaldrip/stoop@v0
         with:
           scope: ci
+      # Every stylesheet the site itself ships is checked, so a second one cannot
+      # skip the kit's rules (no kit selector, no kit token, no dark-by-default switch).
       - name: Check vendored chrome
         shell: stoop sh {0}
-        run: sh web/chrome/sync.sh check web/chrome web/site.css
+        run: sh web/chrome/sync.sh check web/chrome web/*.css
 
   unit:
     runs-on: ubuntu-24.04

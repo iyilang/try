@@ -1,2 +1,63 @@
-main{width:min(var(--page),100% - 2 * var(--edge));margin:0 auto;padding:48px 0 80px}main h1,main h2{line-height:1.1;letter-spacing:-.04em}main h1{font-size:clamp(2.25rem,3.8vw,3.75rem);margin:0 0 16px}main h2{font-size:clamp(1.5rem,2vw,2rem);margin:2em 0 .6em}main p{max-width:68ch;color:var(--graphite)}main a{color:var(--brand-deep)}pre,textarea,code{font-family:var(--font-mono)}pre{background:var(--raise);border:1px solid var(--hairline);border-radius:14px;padding:16px 18px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}#try{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:28px}#try label{width:100%;font-weight:600}#source{display:block;width:100%;min-height:260px;resize:vertical;background:var(--code);color:var(--ink);border:1px solid var(--boundary);border-radius:14px;padding:16px 18px;font-size:14px;line-height:1.6}#run{background:var(--brand);border:0;border-radius:10px;color:var(--on-brand);font:600 15px var(--font-sans);padding:12px 24px;cursor:pointer}#run:hover{filter:brightness(1.1)}#status{min-height:1.6em;margin:.7rem 0 0}#out{min-height:110px;margin:8px 0 0}
-@media(max-width:959px){main{padding-top:32px}#source{min-height:220px}}
+/* What try.iyi.dev places itself. The kit in web/chrome draws the rest: tokens,
+ * masthead, footer, the heading scale, prose, buttons and code frames, all put
+ * on the markup by class. This file restyles none of them and declares no kit
+ * token; it only sets what only the playground has. */
+
+main {
+  padding: 48px 0 80px;
+}
+
+/* The editor is a control, so its frame keeps the control edge a separator does
+ * not have. The textarea draws nothing of its own: type, ground and colour come
+ * from the code frame around it. */
+.try-editor {
+  border-color: var(--boundary);
+}
+#source {
+  display: block;
+  width: 100%;
+  min-height: 260px;
+  margin: 0;
+  padding: 16px 18px;
+  border: 0;
+  border-radius: 0;
+  resize: vertical;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-variant-ligatures: none;
+}
+/* Inside a frame that clips, an outer ring would be cut off. */
+#source:focus-visible {
+  outline-offset: -2px;
+}
+
+.try-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 12px 0 20px;
+}
+#status {
+  min-height: 1.6em;
+  margin: 0;
+  font-size: var(--step--1);
+  color: var(--graphite);
+}
+
+/* Program output is text a program printed: it wraps rather than scrolling. */
+#out {
+  min-height: 110px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 959px) {
+  main {
+    padding-top: 32px;
+  }
+  #source {
+    min-height: 220px;
+  }
+}

@@ -33,6 +33,17 @@ node ci/mcp-smoke.mjs ./front
 
 The Dockerfile compiles the front and checks each example's recorded output against the release compiler.
 
+## Site chrome
+
+The masthead, footer, fonts, color scheme and content layer (heading scale, prose, buttons, cards, code frames) are the iyi chrome kit, vendored in `web/chrome` from an exact iyilang/website commit that `web/chrome/chrome.lock` names. The pages put the kit's classes on their markup, and `web/site.css` only places what is try's own, so it writes no kit selector and declares no kit token. To take a newer kit:
+
+```sh
+sh web/chrome/sync.sh pull <website commit> web/chrome
+sh web/chrome/sync.sh check web/chrome web/site.css
+```
+
+The front serves a fixed list of kit files under `/chrome` (`load_chrome_assets` in `try.iyi`). A kit that names a new file needs it added there. `node tools/agent-smoke.mjs <base url>` against a running front fails when a file a page names answers 404.
+
 ## Configuration
 
 See `src/config.iyi`. Key variables: `PUBLIC_BASE_URL`, `RUNNER_URL`, `RUNNER_AUTH` (`metadata` in Cloud Run, `none` only for local runs), `CONTENT_DIR`, `SPEC_PATH`, `BLOCKLIST`, `DAILY_RUNNER_SECONDS`, `RUNNER_SLOTS`, `QUEUE_LIMIT`, `ROBOTS_MODE`.
