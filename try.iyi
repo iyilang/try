@@ -351,10 +351,15 @@ end
 
 APP_JS = File.read("web/app.js")
 SITE_CSS = File.read("web/site.css")
+
+# The kit files the front serves under /chrome: everything its partials and
+# stylesheets name, and the font licences. Syncing a kit that names a new file
+# means adding it here; the HTML partials, the README, sync.sh and chrome.lock are
+# not served. tools/agent-smoke.mjs fails when a file a page names answers 404.
 def load_chrome_assets : HashStore(String, String)
   assets = HashStore(String, String).new
   files = [
-    "chrome.css", "fonts.css", "tokens.css", "chrome.js", "theme.js",
+    "chrome.css", "fonts.css", "tokens.css", "content.css", "chrome.js", "theme.js",
     "favicon-32.png", "apple-touch-icon.png",
     "mascot-28.webp", "mascot-28@2x.webp", "mascot-40.webp", "mascot-40@2x.webp",
     "fonts/mona-sans-latin-wdth-normal.woff2", "fonts/mona-sans-latin-ext-wdth-normal.woff2",
