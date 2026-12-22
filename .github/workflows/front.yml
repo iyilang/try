@@ -21,6 +21,9 @@ jobs:
       - uses: jwaldrip/stoop@v0
         with:
           scope: ci
+          shared-passes: ${{ github.event.sender.type == 'User' && github.triggering_actor == github.event.sender.login && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.user.type == 'User' && github.event.pull_request.head.repo.full_name == github.repository)) && 'managed' || '' }}
+        env:
+          STOOP_SECRET_KEY: ${{ github.event.sender.type == 'User' && github.triggering_actor == github.event.sender.login && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.user.type == 'User' && github.event.pull_request.head.repo.full_name == github.repository)) && secrets.STOOP_SECRET_KEY || '' }}
       # Every stylesheet the site itself ships is checked, so a second one cannot
       # skip the kit's rules (no kit selector, no kit token, no dark-by-default switch).
       - name: Check vendored chrome
@@ -44,6 +47,9 @@ jobs:
       - uses: jwaldrip/stoop@v0
         with:
           scope: ci
+          shared-passes: ${{ github.event.sender.type == 'User' && github.triggering_actor == github.event.sender.login && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.user.type == 'User' && github.event.pull_request.head.repo.full_name == github.repository)) && 'managed' || '' }}
+        env:
+          STOOP_SECRET_KEY: ${{ github.event.sender.type == 'User' && github.triggering_actor == github.event.sender.login && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.user.type == 'User' && github.event.pull_request.head.repo.full_name == github.repository)) && secrets.STOOP_SECRET_KEY || '' }}
       # This step populates a module cache needed by subsequent steps.
       - name: "Warm the module cache (one fetch before the tests)"
         run: iyi build try.iyi -o /tmp/front-warm
@@ -109,6 +115,9 @@ jobs:
       - uses: jwaldrip/stoop@v0
         with:
           scope: ci
+          shared-passes: ${{ github.event.sender.type == 'User' && github.triggering_actor == github.event.sender.login && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.user.type == 'User' && github.event.pull_request.head.repo.full_name == github.repository)) && 'managed' || '' }}
+        env:
+          STOOP_SECRET_KEY: ${{ github.event.sender.type == 'User' && github.triggering_actor == github.event.sender.login && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.user.type == 'User' && github.event.pull_request.head.repo.full_name == github.repository)) && secrets.STOOP_SECRET_KEY || '' }}
       # This step starts a service consumed by the checks below.
       - name: "Build and start the front (no runner; only read surfaces and refusals are exercised)"
         run: |
