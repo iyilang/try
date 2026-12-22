@@ -50,7 +50,7 @@ jobs:
       - uses: jwaldrip/stoop@v0
         with:
           scope: ci
-          matrix: ${{ matrix.layout }}
+          matrix: ${{ toJSON(matrix) }}
           shared-passes: ${{ github.event.sender.type == 'User' && github.triggering_actor == github.event.sender.login && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.user.type == 'User' && github.event.pull_request.head.repo.full_name == github.repository)) && 'managed' || '' }}
         env:
           STOOP_SECRET_KEY: ${{ github.event.sender.type == 'User' && github.triggering_actor == github.event.sender.login && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.user.type == 'User' && github.event.pull_request.head.repo.full_name == github.repository)) && secrets.STOOP_SECRET_KEY || '' }}
