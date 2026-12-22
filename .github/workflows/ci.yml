@@ -51,6 +51,9 @@ jobs:
         with:
           scope: ci
           matrix: ${{ matrix.layout }}
+          shared-passes: ${{ github.event.sender.type == 'User' && github.triggering_actor == github.event.sender.login && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.user.type == 'User' && github.event.pull_request.head.repo.full_name == github.repository)) && 'managed' || '' }}
+        env:
+          STOOP_SECRET_KEY: ${{ github.event.sender.type == 'User' && github.triggering_actor == github.event.sender.login && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.user.type == 'User' && github.event.pull_request.head.repo.full_name == github.repository)) && secrets.STOOP_SECRET_KEY || '' }}
       - name: Unit checks (AddressSanitizer and UBSan)
         shell: stoop sh {0}
         run: bash runner/ci/unit.sh
